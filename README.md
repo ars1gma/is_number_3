@@ -213,6 +213,10 @@ docker compose up -d postgres
 docker compose ps           # postgres должен быть healthy
 ```
 
+Если порт `5432` на машине занят (например, другой базой), поменяй `POSTGRES_PORT`
+в `.env` — наружу будет проброшен он:
+`POSTGRES_PORT=55433 docker compose up -d postgres`.
+
 Что поднимается:
 
 | Что | Значение |
@@ -221,7 +225,7 @@ docker compose ps           # postgres должен быть healthy
 | Порт на хосте | `${POSTGRES_PORT}` из `.env` (по умолчанию `5432`) |
 | База | `${POSTGRES_DB}` (по умолчанию `orchestrator`) |
 | Пользователь/пароль | `${POSTGRES_USER}` / `${POSTGRES_PASSWORD}` |
-| Данные | том Docker `postgres-data` (`/var/lib/postgresql/data`) |
+| Данные | том Docker `postgres-data`, точка монтирования `/var/lib/postgresql` (в образах `postgres:18+` данные лежат в подкаталоге версии) |
 | Схемы | `public` — оркестратор, `simulators` — имитаторы (создаются при первой инициализации тома) |
 | Сеть | `backend` (bridge) |
 

@@ -23,7 +23,10 @@ services:
       # Наружу отдаём только порт базы: с хоста к ней подключаются приложение и psql.
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      # В образах postgres:18+ данные лежат в подкаталоге версии
+      # (/var/lib/postgresql/18/docker), поэтому том монтируется на
+      # /var/lib/postgresql, а не на /var/lib/postgresql/data.
+      - postgres-data:/var/lib/postgresql
       - ./infra/postgres/initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test:
