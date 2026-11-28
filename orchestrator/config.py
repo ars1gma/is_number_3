@@ -4,6 +4,8 @@
 Шаблон переменных — `.env.example`.
 """
 
+import os
+import socket
 from datetime import timedelta
 from functools import lru_cache
 
@@ -49,11 +51,25 @@ class Settings(BaseSettings):
     cancel_backoff_max_ms: int = 10000
     backoff_jitter: float = 0.2
 
+    # Фоновый воркер (ORCH-15): как часто искать заказы, сколько брать за раз,
+    # сколько заказов вести параллельно и на какой срок брать аренду.
+    worker_poll_interval_ms: int = 1000
+    worker_batch_size: int = 10
+    worker_concurrency: int = 4
+    worker_lease_seconds: int = 30
+    #: Имя воркера в аренде; пусто — соберём из имени хоста и pid.
+    worker_id: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @property
+    def worker_name(self) -> str:
+        """Имя воркера для аренды: из настроек или hostname-pid."""
+        return self.worker_id or f"{socket.gethostname()}-{os.getpid()}"
 
     def sqlalchemy_url(self, database: str) -> str:
         """URL для asyncpg к указанной базе."""
