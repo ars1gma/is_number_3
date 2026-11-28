@@ -7,16 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sess
 from orchestrator.config import settings
 from orchestrator.models import Base
 
-# Создаем тестовый движок (подключение к базе)
-engine = create_async_engine(settings.database_url, echo=False)
-
-# Создаем фабрику сессий
-TestingSessionLocal = async_sessionmaker(
-    bind=engine,
-    class_=AsyncSession,
-    expire_on_commit=False,
-)
-
 
 @pytest.fixture(scope="session")
 def event_loop():
@@ -29,17 +19,26 @@ def event_loop():
 @pytest.fixture(scope="function")
 async def db_session() -> AsyncGenerator[AsyncSession, None]:
     """
-    Фикстура, которая создает чистую сессию для каждого теста.
-    После теста изменения откатываются (rollback), чтобы база оставалась чистой.
+    Создает новую сессию и новое подключение для каждого теста.
+    После теста всё полностью закрывается.
     """
-    # Создаем таблицы (если их нет) перед тестами
-    async with engine.begin() as conn:
+    # 1. Создаем отдельный движок для каждого теста (безопасно, но чуть медленнее)
+    test_engine = create_async_engine(settings.database_url, echo=False)
+    
+    # 2. Создаем таблицы (если их нет)
+    async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
-    # Создаем сессию
-    async with TestingSessionLocal() as session:
-        # Начинаем транзакцию
-        async with session.begin():
-            yield session
-            # После теста откатываем все изменения
-            await session.rollback()
+    # 3. Создаем фабрику сессий
+    session_maker = async_sessionmaker(
+        bind=test_engine,
+        class_=AsyncSession,
+        expire_on_commit=False
+    )
+
+    # 4. Открываем сессию и отдаем её тесту
+    async with session_maker() as session:
+        yield session
+    
+    # 5. После теста полностью закрываем движок (соединение)
+    await test_engine.dispose()
