@@ -254,6 +254,28 @@ docker compose down -v     # удалить и данные (том) — нач�
 * таблицы в схемах пока не создаются: их структура и миграции — задачи сервисов
   (`docs/storage.md`, `contracts/data-model.md`).
 
+### API оркестратора
+
+API создаёт заказы и отдаёт их состояние; обработку ведёт фоновый воркер —
+поэтому в Compose два сервиса из одного образа.
+
+```bash
+cp .env.example .env
+docker compose up -d postgres orchestrator worker
+curl -s http://localhost:8000/health          # {"status":"ok"}
+curl -s http://localhost:8000/ready           # база и миграции готовы
+
+curl -s -X POST http://localhost:8000/orders \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: demo-1' \
+  -d '{"from": "Казань", "to": "Москва", "date": "2026-12-20", "travelers": 2}'
+```
+
+Локально без Docker: `alembic upgrade head && python -m orchestrator.api`
+(порт — `API_PORT`, по умолчанию 8000), воркер — `python -m orchestrator.worker`.
+Контракт API с примерами и кодами ошибок — [`contracts/api.md`](contracts/api.md);
+интерактивная документация — `http://localhost:8000/docs`.
+
 ### Мобильное приложение
 
 Мобильное приложение в Docker Compose не входит, оно запускается отдельно:
@@ -296,11 +318,11 @@ pytest -q                       # тесты хранилища идут на н
 - [x] Контракт поставщика и список статусов зафиксированы в `contracts/`
 - [x] Схема БД оркестратора (`orders`, `steps`, `events`) и миграции Alembic
 - [x] PostgreSQL в Docker Compose (том, схемы `public` и `simulators`, `.env`)
-- [ ] Docker Compose поднимает все сервисы
+- [ ] Docker Compose поднимает все сервисы — есть PostgreSQL, API и воркер; имитаторы в ORCH-6…ORCH-10
 - [x] CI запускает линтер и тесты
 
 **Оркестратор**
-- [ ] Создание заказа, единый статус — нужен API (ORCH-16)
+- [x] Создание заказа, единый статус
 - [x] Параллельный вызов четырёх поставщиков
 - [x] Резервирование → подтверждение
 - [x] Компенсация при отказе
@@ -309,7 +331,7 @@ pytest -q                       # тесты хранилища идут на н
 - [x] Статус `MANUAL_INTERVENTION`
 
 **Надёжность**
-- [ ] Идемпотентность запросов клиента (`Idempotency-Key`) — нужен API (ORCH-16)
+- [x] Идемпотентность запросов клиента (`Idempotency-Key`)
 - [x] Идемпотентность вызовов поставщиков
 - [x] Журнал событий (append-only)
 - [x] Восстановление после перезапуска (воркер + lease)
@@ -375,6 +397,7 @@ pytest -q                       # тесты хранилища идут на н
 - модель данных и схема БД (миграции, схемы `public` и `simulators`, транзакции и аренда — [`docs/storage.md`](docs/storage.md));
 - политика повторов, таймаутов и обработки ошибок — [`contracts/retry-policy.md`](contracts/retry-policy.md);
 - уровни и состав тестов — [`docs/test-plan.md`](docs/test-plan.md);
+- контракт API оркестратора для мобильного приложения — [`contracts/api.md`](contracts/api.md);
 - описание state machine и сценариев компенсации;
 - инструкция по запуску и показу.
 
