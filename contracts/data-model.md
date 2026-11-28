@@ -129,36 +129,61 @@ CREATE TRIGGER trg_events_immutable
 
 ## 3. Схема `simulators` (имитаторы)
 
-Состояние имитаторов лежит в той же PostgreSQL, но в отдельной схеме `simulators`, чтобы имитаторы не могли задеть данные оркестратора. SQLite не используется. Состояние обязано переживать перезапуск процесса, иначе режим `CRASH` ничего не проверяет.
+Состояние имитаторов лежит в той же PostgreSQL, но в отдельной схеме
+`simulators`, чтобы имитаторы не могли задеть данные оркестратора. SQLite не
+используется. Состояние обязано переживать перезапуск процесса (иначе режим
+`CRASH` ничего не проверяет): брони, «надгробия», действующие режимы сбоев и
+счётчик `times_left`.
 
-```mermaid
-erDiagram
-    reservations {
-        text idempotency_key PK
-        text supplier
-        text reservation_id
-        text status
-        jsonb payload
-        timestamptz created_at
-        timestamptz updated_at
-    }
-    behavior {
-        text supplier PK
-        text operation PK
-        text mode
-        int delay_ms
-        int times_left
-    }
+Все четыре имитатора используют одну схему и одни и те же таблицы: данные
+разделяются колонкой `supplier`, уникальность — `(supplier, idempotency_key)`.
+Отдельная база или схема на поставщика не создаётся, поэтому один и тот же ключ
+у двух поставщиков даёт две независимые записи.
+
+```sql
+CREATE TABLE simulators.reservations (
+    id              BIGSERIAL   PRIMARY KEY,
+    supplier        TEXT        NOT NULL
+        CHECK (supplier IN ('AIRLINE','HOTEL','INSURANCE','TRANSFER')),
+    idempotency_key TEXT        NOT NULL,          -- {orderId}_{SUPPLIER}
+    request_hash    TEXT        NOT NULL,          -- SHA-256 нормализованного тела reserve
+    reservation_id  TEXT,                          -- NULL у «надгробия» и REJECTED
+    status          TEXT        NOT NULL
+        CHECK (status IN ('RESERVED','CONFIRMED','CANCELLED','REJECTED')),
+    payload         JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (supplier, idempotency_key)             -- защита от дублей на уровне БД
+);
+
+CREATE TABLE simulators.behavior (
+    supplier    TEXT        NOT NULL
+        CHECK (supplier IN ('AIRLINE','HOTEL','INSURANCE','TRANSFER')),
+    operation   TEXT        NOT NULL
+        CHECK (operation IN ('reserve','confirm','cancel','getStatus','*')),
+    mode        TEXT        NOT NULL
+        CHECK (mode IN ('OK','REJECT','DELAY','TIMEOUT_AFTER_SUCCESS','ERROR',
+                        'DUPLICATE','CRASH')),
+    delay_ms    INTEGER     NOT NULL DEFAULT 0,
+    times_left  INTEGER,                           -- NULL = режим действует до сброса
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (supplier, operation)
+);
 ```
 
 | Таблица | Назначение |
 |---|---|
-| `reservations` | Брони имитатора: ключ идемпотентности и выданный `reservationId`. Повторный `reserve` с тем же ключом возвращает ту же запись, второй брони не появляется |
-| `behavior` | Действующие режимы сбоев (`OK`, `REJECT`, `DELAY`, `TIMEOUT_AFTER_SUCCESS`, `ERROR`, `DUPLICATE`, `CRASH`), заданные через `/admin/behavior`. Лежат в БД, поэтому не сбрасываются при перезапуске |
+| `reservations` | Бронь имитатора: ключ идемпотентности, хеш тела, выданный `reservationId`, состояние. Повторный `reserve` с тем же ключом и телом возвращает ту же запись; тот же ключ с другим телом — `422 IDEMPOTENCY_KEY_REUSED` (`contracts/supplier.md` §2.1) |
+| `behavior` | Действующие режимы сбоев по операциям, заданные через `/admin/behavior`. Лежат в БД, поэтому не сбрасываются при перезапуске, включая `times_left` одноразового режима |
 
-Отменённые брони не удаляются, а помечаются (надгробия): по ним видно, что операция уже была и её отмена выполнена.
+`NOT_FOUND` — виртуальное состояние: записи в `reservations` нет, отдельного
+значения `status` для него не существует. Отменённые брони не удаляются, а
+помечаются (`CANCELLED`): «надгробие» защищает от запоздавшего `reserve`.
 
-> Черновик: точный DDL, типы, индексы и имена таблиц фиксируют владельцы зон «Имитаторы» и «Хранилище».
+Таблицы создаются миграциями имитаторов (своё окружение Alembic и своя таблица
+версий `simulators.alembic_version`), схема `simulators` — скриптом
+`infra/postgres/initdb/01-schemas.sql`. Миграции оркестратора объекты этой схемы
+не создают и не удаляют (см. `docs/storage.md`).
 
 ## 4. Назначение полей
 
