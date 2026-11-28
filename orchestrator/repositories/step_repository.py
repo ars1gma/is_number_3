@@ -59,6 +59,7 @@ class StepRepository:
         next_attempt_at: Any = UNSET,
         last_error: Any = UNSET,
         reject_reason: Any = UNSET,
+        attempts: Any = UNSET,
         attempts_delta: int = 0,
     ) -> bool:
         """Меняет статус шага и (если задан `event_type`) пишет событие.
@@ -67,6 +68,9 @@ class StepRepository:
         статусе, вернётся `False` и ничего не изменится. Если передан
         `worker_id`, шаг обновляется только у заказа, арендованного этим
         воркером с действующей арендой.
+
+        `attempts` задаёт значение счётчика явно (сброс при смене операции),
+        `attempts_delta` — приращение к текущему значению.
         """
         values: dict[str, Any] = {"status": status, "updated_at": func.clock_timestamp()}
         for field, value in (
@@ -79,7 +83,9 @@ class StepRepository:
         ):
             if not is_unset(value):
                 values[field] = value
-        if attempts_delta:
+        if not is_unset(attempts):
+            values["attempts"] = attempts
+        elif attempts_delta:
             values["attempts"] = Step.attempts + attempts_delta
 
         stmt = update(Step).where(Step.id == step_id)

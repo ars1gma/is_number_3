@@ -105,3 +105,31 @@ async def test_create_duplicate_step_is_rejected(db_session: AsyncSession) -> No
     with pytest.raises(IntegrityError):
         await repo.create(order_id=order.id, supplier="AIRLINE")
     await db_session.rollback()
+
+
+async def test_set_status_can_reset_attempts(db_session: AsyncSession) -> None:
+    """Смена операции сбрасывает счётчик: attempts задаётся явно."""
+    repo, steps = await prepare(db_session, "step-6")
+    step = steps[0]
+
+    assert await repo.set_status(
+        step.id, status="RESERVED", expected_status="PLANNED", worker_id="worker-1", attempts=3
+    )
+    await db_session.refresh(step)
+    assert step.attempts == 3
+
+    assert await repo.set_status(
+        step.id, status="CONFIRMED", expected_status="RESERVED", worker_id="worker-1", attempts=1
+    )
+    await db_session.refresh(step)
+    assert step.attempts == 1
+
+    assert await repo.set_status(
+        step.id,
+        status="CONFIRMING",
+        expected_status="CONFIRMED",
+        worker_id="worker-1",
+        attempts_delta=2,
+    )
+    await db_session.refresh(step)
+    assert step.attempts == 3
