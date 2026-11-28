@@ -49,14 +49,19 @@ erDiagram
 
 ## 2. Схема `public` (DDL, ориентир для миграции)
 
+Таблицы оркестратора создаются в схеме `public`: соединение оркестратора
+ограничено `search_path=public`, поэтому имена таблиц в DDL не квалифицируются.
+Схема `simulators` здесь не создаётся (см. §3). Соглашения по миграциям —
+[`docs/storage.md`](../docs/storage.md).
+
 ```sql
 CREATE TABLE orders (
     id              UUID PRIMARY KEY,
     idempotency_key TEXT        NOT NULL UNIQUE,
     request_hash    TEXT        NOT NULL,
-    status          TEXT        NOT NULL
+    status          TEXT        NOT NULL DEFAULT 'PENDING'
         CHECK (status IN ('PENDING','CONFIRMED','COMPENSATING','CANCELLED','MANUAL_INTERVENTION')),
-    payload         JSONB       NOT NULL,
+    payload         JSONB       NOT NULL DEFAULT '{}'::jsonb,
     failure_reason  TEXT,
     lease_owner     TEXT,
     lease_until     TIMESTAMPTZ,
@@ -75,13 +80,13 @@ CREATE TABLE steps (
     supplier          TEXT        NOT NULL
         CHECK (supplier IN ('AIRLINE','HOTEL','INSURANCE','TRANSFER')),
     idempotency_key   TEXT        NOT NULL UNIQUE,   -- {order_id}_{SUPPLIER}
-    status            TEXT        NOT NULL
+    status            TEXT        NOT NULL DEFAULT 'PLANNED'
         CHECK (status IN ('PLANNED','RESERVING','RESERVED','CONFIRMING','CONFIRMED',
                           'REJECTED','UNKNOWN','CANCELLING','CANCELLED','CANCEL_FAILED')),
     pending_operation TEXT
         CHECK (pending_operation IN ('RESERVE','CONFIRM')),
     reservation_id    TEXT,
-    payload           JSONB       NOT NULL,
+    payload           JSONB       NOT NULL DEFAULT '{}'::jsonb,
     attempts          INT         NOT NULL DEFAULT 0,
     unknown_since     TIMESTAMPTZ,
     next_attempt_at   TIMESTAMPTZ,
@@ -97,12 +102,30 @@ CREATE TABLE events (
     order_id   UUID        NOT NULL REFERENCES orders(id),
     step_id    UUID        REFERENCES steps(id),
     type       TEXT        NOT NULL,
-    data       JSONB       NOT NULL DEFAULT '{}',
+    data       JSONB       NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX idx_events_order ON events (order_id, id);
+
+-- Журнал только на добавление: правки и удаления запрещены
+CREATE FUNCTION events_immutable() RETURNS trigger AS $$
+BEGIN
+    RAISE EXCEPTION 'events is append-only';
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_events_immutable
+    BEFORE UPDATE OR DELETE ON events
+    FOR EACH ROW EXECUTE FUNCTION events_immutable();
 ```
+
+Имена ограничений в миграции: `uq_orders_idempotency_key`,
+`uq_steps_idempotency_key`, `uq_steps_order_id_supplier`, `ck_orders_status`,
+`ck_steps_status`, `ck_steps_supplier`, `ck_steps_pending_operation`.
+Миграция оркестратора не должна ни создавать, ни удалять объекты схемы
+`simulators`: это закреплено фильтрами в `migrations/env.py` и тестом
+`tests/storage/test_migrations.py`.
 
 ## 3. Схема `simulators` (имитаторы)
 
