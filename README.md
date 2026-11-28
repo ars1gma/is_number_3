@@ -221,10 +221,12 @@ flutter run
 ### PostgreSQL, миграции и тесты (локально)
 
 ```bash
+python -m venv .venv            # виртуальное окружение проекта (.venv/ в .gitignore)
+source .venv/bin/activate       # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
 cp .env.example .env            # адрес PostgreSQL и имена баз
 createdb orchestrator           # рабочая база оркестратора
 createdb orchestrator_test      # база для тестов (пересоздаётся pytest'ом)
-pip install -r requirements-dev.txt
 alembic upgrade head            # схема public: orders, steps, events
 pytest -q                       # тесты хранилища идут на настоящем PostgreSQL
 ```
