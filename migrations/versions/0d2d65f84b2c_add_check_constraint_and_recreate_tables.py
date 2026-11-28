@@ -1,8 +1,8 @@
-"""create_orders_steps_events
+"""add_check_constraint_and_recreate_tables
 
-Revision ID: 02ab5299f399
+Revision ID: 0d2d65f84b2c
 Revises: 
-Create Date: 2026-11-28 14:43:02.830863
+Create Date: 2026-11-28 21:16:01.527799
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
-revision: str = '02ab5299f399'
+revision: str = '0d2d65f84b2c'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -54,6 +54,7 @@ def upgrade() -> None:
     sa.Column('reservation_id', sa.String(length=255), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.CheckConstraint("provider_type IN ('airline', 'hotel', 'insurance', 'transfer')", name='check_provider_type'),
     sa.ForeignKeyConstraint(['order_id'], ['public.orders.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id'),
     schema='public'
