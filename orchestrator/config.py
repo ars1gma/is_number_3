@@ -4,13 +4,16 @@
 Шаблон переменных — `.env.example`.
 """
 
+from datetime import timedelta
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from orchestrator.retry.policy import RetryPolicy, RetrySettings
+
 
 class Settings(BaseSettings):
-    """Параметры подключения оркестратора к PostgreSQL."""
+    """Параметры оркестратора: подключение к PostgreSQL, таймауты и повторы."""
 
     postgres_user: str = "postgres"
     postgres_password: str = "postgres"
@@ -22,6 +25,21 @@ class Settings(BaseSettings):
     postgres_db_test: str = "orchestrator_test"
     #: База для тестов миграций (создаётся и удаляется тестами).
     postgres_db_migrations: str = "orchestrator_migrations"
+
+    # Таймауты и повторы вызовов поставщиков: contracts/retry-policy.md.
+    # Значения в миллисекундах, как в документе и в .env-файлах.
+    supplier_connect_timeout_ms: int = 1000
+    supplier_read_timeout_ms: int = 5000
+    call_max_attempts: int = 3
+    call_backoff_base_ms: int = 500
+    call_backoff_max_ms: int = 4000
+    unknown_poll_interval_ms: int = 2000
+    unknown_poll_max_interval_ms: int = 10000
+    unknown_deadline_ms: int = 60000
+    cancel_max_attempts: int = 6
+    cancel_backoff_base_ms: int = 1000
+    cancel_backoff_max_ms: int = 10000
+    backoff_jitter: float = 0.2
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -55,6 +73,33 @@ class Settings(BaseSettings):
     def admin_database_url(self) -> str:
         """Служебное подключение к базе `postgres` (создание/удаление баз в тестах)."""
         return self.sqlalchemy_url("postgres")
+
+    def retry_settings(self) -> RetrySettings:
+        """Политика повторов из настроек (миллисекунды переводятся в секунды)."""
+        jitter = self.backoff_jitter
+        return RetrySettings(
+            connect_timeout=self.supplier_connect_timeout_ms / 1000,
+            read_timeout=self.supplier_read_timeout_ms / 1000,
+            call=RetryPolicy(
+                max_attempts=self.call_max_attempts,
+                base_delay=self.call_backoff_base_ms / 1000,
+                max_delay=self.call_backoff_max_ms / 1000,
+                jitter=jitter,
+            ),
+            unknown_poll=RetryPolicy(
+                max_attempts=None,
+                base_delay=self.unknown_poll_interval_ms / 1000,
+                max_delay=self.unknown_poll_max_interval_ms / 1000,
+                jitter=jitter,
+            ),
+            unknown_deadline=timedelta(milliseconds=self.unknown_deadline_ms),
+            cancel=RetryPolicy(
+                max_attempts=self.cancel_max_attempts,
+                base_delay=self.cancel_backoff_base_ms / 1000,
+                max_delay=self.cancel_backoff_max_ms / 1000,
+                jitter=jitter,
+            ),
+        )
 
 
 @lru_cache
