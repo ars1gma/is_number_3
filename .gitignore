@@ -1,3 +1,38 @@
+# Секреты и локальные настройки
 .env
+.env.*
+!.env.example
+
+# Виртуальные окружения
 venv/
+.venv/
+env/
+
+# Python
 __pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Тесты и линтеры
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Локальный PostgreSQL для тестов и прочие временные файлы
+.tmp/
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# ОС
+.DS_Store
+Thumbs.db

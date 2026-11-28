@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: orchestrator
+      POSTGRES_DB_TEST: orchestrator_test
+      POSTGRES_DB_MIGRATIONS: orchestrator_migrations
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Установить зависимости
+        run: pip install -r requirements-dev.txt
+
+      - name: Линтер
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Миграции на чистой базе
+        run: |
+          psql -h "$POSTGRES_HOST" -U "$POSTGRES_USER" -c "create database $POSTGRES_DB;"
+          alembic upgrade head
+          alembic check
+
+      - name: Тесты
+        run: pytest -q
