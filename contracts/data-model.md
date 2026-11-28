@@ -1,6 +1,6 @@
 # Модель данных
 
-**Версия:** 0.1 (черновик). СУБД: PostgreSQL. Миграции: Alembic. Статусы: см. [`contracts/statuses.md`](../contracts/statuses.md).
+**Версия:** 0.1 (черновик). СУБД: PostgreSQL. Схемы: `public` (оркестратор) и `simulators` (имитаторы). Миграции: Alembic. Статусы: см. [`contracts/statuses.md`](../contracts/statuses.md).
 
 ## 1. Таблицы и связи
 
@@ -47,7 +47,7 @@ erDiagram
     }
 ```
 
-## 2. Схема (DDL, ориентир для миграции)
+## 2. Схема `public` (DDL, ориентир для миграции)
 
 ```sql
 CREATE TABLE orders (
@@ -104,7 +104,40 @@ CREATE TABLE events (
 CREATE INDEX idx_events_order ON events (order_id, id);
 ```
 
-## 3. Назначение полей
+## 3. Схема `simulators` (имитаторы)
+
+Состояние имитаторов лежит в той же PostgreSQL, но в отдельной схеме `simulators`, чтобы имитаторы не могли задеть данные оркестратора. SQLite не используется. Состояние обязано переживать перезапуск процесса, иначе режим `CRASH` ничего не проверяет.
+
+```mermaid
+erDiagram
+    reservations {
+        text idempotency_key PK
+        text supplier
+        text reservation_id
+        text status
+        jsonb payload
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    behavior {
+        text supplier PK
+        text operation PK
+        text mode
+        int delay_ms
+        int times_left
+    }
+```
+
+| Таблица | Назначение |
+|---|---|
+| `reservations` | Брони имитатора: ключ идемпотентности и выданный `reservationId`. Повторный `reserve` с тем же ключом возвращает ту же запись, второй брони не появляется |
+| `behavior` | Действующие режимы сбоев (`OK`, `REJECT`, `DELAY`, `TIMEOUT_AFTER_SUCCESS`, `ERROR`, `DUPLICATE`, `CRASH`), заданные через `/admin/behavior`. Лежат в БД, поэтому не сбрасываются при перезапуске |
+
+Отменённые брони не удаляются, а помечаются (надгробия): по ним видно, что операция уже была и её отмена выполнена.
+
+> Черновик: точный DDL, типы, индексы и имена таблиц фиксируют владельцы зон «Имитаторы» и «Хранилище».
+
+## 4. Назначение полей
 
 ### `orders`
 
@@ -144,7 +177,7 @@ CREATE TRIGGER trg_events_immutable
     FOR EACH ROW EXECUTE FUNCTION events_immutable();
 ```
 
-## 4. Типы событий
+## 5. Типы событий
 
 | Тип | Когда пишется |
 |---|---|
@@ -160,7 +193,7 @@ CREATE TRIGGER trg_events_immutable
 | `LEASE_ACQUIRED` / `LEASE_LOST` | Воркер взял заказ / потерял аренду |
 | `ANOMALY_*` | Нарушения контракта, например `ANOMALY_DUPLICATE_RESERVATION` |
 
-## 5. Правила работы с данными
+## 6. Правила работы с данными
 
 1. **Запись намерения и результата в разных транзакциях.** Вызов поставщика выполняется между ними и никогда не внутри открытой транзакции.
 2. **Изменение статуса только с проверкой ожидаемого значения.** Например: `UPDATE steps SET status = 'RESERVED' WHERE id = :id AND status = 'RESERVING'`. Если затронуто 0 строк, значит кто-то уже изменил шаг, и результат игнорируется.
