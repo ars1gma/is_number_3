@@ -248,7 +248,6 @@ def test_decide_does_not_modify_input():
 
 
 def test_pending_order_with_cancelling_step_is_invalid():
-    order = make_order(ORDER.PENDING, S.RESERVED, HOTEL=S.CANCELLING)
-
+    # Согласованность проверяет сам OrderState, а не decide().
     with pytest.raises(InvalidStateError):
-        run(order)
+        make_order(ORDER.PENDING, S.RESERVED, HOTEL=S.CANCELLING)

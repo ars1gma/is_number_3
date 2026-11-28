@@ -31,6 +31,7 @@ STEP_TRANSITIONS: dict[StepStatus, frozenset[StepStatus]] = {
             StepStatus.RESERVED,  # 200 RESERVED
             StepStatus.REJECTED,  # 200 REJECTED
             StepStatus.UNKNOWN,  # ретраи исчерпаны или найден после рестарта
+            StepStatus.CANCELLED,  # 200 CANCELLED: по ключу уже стоит «надгробие»
         }
     ),
     StepStatus.RESERVED: frozenset(

@@ -74,6 +74,7 @@ def test_terminal_order_status_never_changes(terminal, new):
         (S.RESERVING, S.RESERVED),
         (S.RESERVING, S.REJECTED),
         (S.RESERVING, S.UNKNOWN),
+        (S.RESERVING, S.CANCELLED),  # 200 CANCELLED: по ключу уже «надгробие»
         (S.RESERVED, S.CONFIRMING),
         (S.RESERVED, S.CANCELLING),
         (S.CONFIRMING, S.CONFIRMED),

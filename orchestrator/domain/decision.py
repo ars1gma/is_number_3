@@ -69,8 +69,8 @@ _TO_CANCEL = frozenset(
     }
 )
 
-# В PENDING таких статусов быть не может: отмена идёт только в компенсации.
-_NOT_ALLOWED_IN_PENDING = frozenset({StepStatus.CANCELLING, StepStatus.CANCEL_FAILED})
+# В PENDING статусов компенсации быть не может: это проверяет OrderState
+# (orchestrator/domain/models.py), поэтому здесь дублировать нечего.
 
 
 def decide(
@@ -96,10 +96,6 @@ def decide(
 
 def _decide_pending(order: OrderState, now: datetime, unknown_deadline: timedelta) -> Decision:
     steps = _ordered(order)
-
-    bad = [s for s in steps if s.status in _NOT_ALLOWED_IN_PENDING]
-    if bad:
-        raise InvalidStateError(f"Заказ PENDING, но шаг {bad[0].supplier} в {bad[0].status}")
 
     # 1. Брошенные после падения вызовы: исход неизвестен.
     in_flight = _with_status(steps, _IN_FLIGHT)
