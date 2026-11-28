@@ -200,13 +200,57 @@ stateDiagram-v2
 
 ## Запуск
 
-> Раздел будет заполнен, когда появится первый работающий вариант.
+> Раздел заполняется по мере появления сервисов.
 
-Бэкенд (оркестратор, PostgreSQL и четыре имитатора):
+### PostgreSQL в Docker Compose
+
+Сейчас в Compose есть только база (один экземпляр PostgreSQL); контейнеры
+оркестратора и имитаторов добавятся отдельными задачами.
 
 ```bash
-docker compose up --build
+cp .env.example .env        # значения по умолчанию подходят для локального запуска
+docker compose up -d postgres
+docker compose ps           # postgres должен быть healthy
 ```
+
+Что поднимается:
+
+| Что | Значение |
+|---|---|
+| Контейнер | `is-number-3-postgres` (образ `postgres:18`) |
+| Порт на хосте | `${POSTGRES_PORT}` из `.env` (по умолчанию `5432`) |
+| База | `${POSTGRES_DB}` (по умолчанию `orchestrator`) |
+| Пользователь/пароль | `${POSTGRES_USER}` / `${POSTGRES_PASSWORD}` |
+| Данные | том Docker `postgres-data` (`/var/lib/postgresql/data`) |
+| Схемы | `public` — оркестратор, `simulators` — имитаторы (создаются при первой инициализации тома) |
+| Сеть | `backend` (bridge) |
+
+Проверить, что всё работает, и заодно посмотреть схемы:
+
+```bash
+docker compose exec postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c '\dn'
+```
+
+Остановка и данные:
+
+```bash
+docker compose stop        # контейнер остановлен, данные в томе остались
+docker compose up -d       # подняли снова — данные на месте
+docker compose down        # удалить контейнер и сеть, том с данными остаётся
+docker compose down -v     # удалить и данные (том) — начать с нуля
+```
+
+Так проверяется требование «данные сохраняются между перезапусками»: останови
+`stop`, запусти `up -d` снова — база, схемы и данные на месте.
+
+Подключение к базе:
+
+* из контейнеров Compose (будущие оркестратор и имитаторы) — хост `postgres`, порт `5432`;
+* с хоста (приложение, `psql`, тесты) — хост `localhost`, порт `${POSTGRES_PORT}`;
+* таблицы в схемах пока не создаются: их структура и миграции — задачи сервисов
+  (`docs/storage.md`, `contracts/data-model.md`).
+
+### Мобильное приложение
 
 Мобильное приложение в Docker Compose не входит, оно запускается отдельно:
 
@@ -218,7 +262,9 @@ flutter run
 
 Адрес API задаётся при запуске приложения: `flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000`. Для Android-эмулятора это `http://10.0.2.2:8000`, для iOS-симулятора — `http://localhost:8000`, для реального устройства — IP машины в локальной сети.
 
-### PostgreSQL, миграции и тесты (локально)
+### PostgreSQL, миграции и тесты без Docker
+
+Если удобнее локальный PostgreSQL, а не контейнер:
 
 ```bash
 python -m venv .venv            # виртуальное окружение проекта (.venv/ в .gitignore)
@@ -227,6 +273,7 @@ pip install -r requirements-dev.txt
 cp .env.example .env            # адрес PostgreSQL и имена баз
 createdb orchestrator           # рабочая база оркестратора
 createdb orchestrator_test      # база для тестов (пересоздаётся pytest'ом)
+psql -d orchestrator -f infra/postgres/initdb/01-schemas.sql   # схема simulators
 alembic upgrade head            # схема public: orders, steps, events
 pytest -q                       # тесты хранилища идут на настоящем PostgreSQL
 ```
@@ -244,6 +291,7 @@ pytest -q                       # тесты хранилища идут на н
 **Основа**
 - [x] Контракт поставщика и список статусов зафиксированы в `contracts/`
 - [x] Схема БД оркестратора (`orders`, `steps`, `events`) и миграции Alembic
+- [x] PostgreSQL в Docker Compose (том, схемы `public` и `simulators`, `.env`)
 - [ ] Docker Compose поднимает все сервисы
 - [x] CI запускает линтер и тесты
 

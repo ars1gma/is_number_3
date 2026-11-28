@@ -24,6 +24,30 @@
 [`tests/storage/test_migrations.py`](../tests/storage/test_migrations.py) (миграции
 оркестратора не трогают `simulators`).
 
+### Подключение сервисов к PostgreSQL
+
+Один экземпляр PostgreSQL поднимается через `docker compose` (сервис `postgres`,
+том `postgres-data`, сеть `backend`); отдельные базы на каждый имитатор не
+создаются.
+
+| Откуда подключаемся | Хост | Порт | Переменные |
+|---|---|---|---|
+| Сервисы в сети Compose (оркестратор, имитаторы) | `postgres` | `5432` | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` |
+| Приложение, тесты и `psql` на хосте | `localhost` | `${POSTGRES_PORT}` (по умолчанию `5432`) | те же |
+| `psql` внутри контейнера | `localhost` | `5432` | те же |
+
+Правила:
+
+- настройки подключения не хардкодятся: значения берутся из `.env`
+  (шаблон — [`.env.example`](../.env.example)), Compose читает тот же файл;
+- схема `simulators` создаётся при первой инициализации тома
+  ([`infra/postgres/initdb/01-schemas.sql`](../infra/postgres/initdb/01-schemas.sql));
+  таблицы в обеих схемах создаются только миграциями сервисов;
+- оркестратор подключается с `search_path=public`, имитаторы — с
+  `search_path=simulators`; права ролей — §6 ниже;
+- тестовые базы (`POSTGRES_DB_TEST`, `POSTGRES_DB_MIGRATIONS`) создаёт и удаляет
+  сам pytest, в контейнере их заводить не нужно.
+
 ## 2. Миграции (Alembic)
 
 - [`migrations/env.py`](../migrations/env.py) настраивает
