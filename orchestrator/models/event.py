@@ -1,36 +1,41 @@
+"""Модель события: журнал заказа, только на добавление."""
+
+from __future__ import annotations
+
 import uuid
 from datetime import datetime
-from typing import Optional, Any
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, DateTime, ForeignKey, func
-from sqlalchemy.dialects.postgresql import UUID, JSONB
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Text, func, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from orchestrator.models.base import Base
 
+if TYPE_CHECKING:  # pragma: no cover - только для аннотаций
+    from orchestrator.models.order import Order
+
 
 class Event(Base):
+    """Событие журнала.
+
+    Журнал append-only: `UPDATE` и `DELETE` запрещены триггером
+    `trg_events_immutable` (создаётся миграцией). `id` — BIGSERIAL, поэтому
+    порядок событий монотонный и по нему восстанавливается история заказа.
+    """
+
     __tablename__ = "events"
+    __table_args__ = (Index("idx_events_order", "order_id", "id"),)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"), nullable=False)
+    step_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("steps.id"))
+    type: Mapped[str] = mapped_column(Text, nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
-    
-    # Ссылка на заказ (может быть NULL, если событие системное)
-    order_id: Mapped[Optional[uuid.UUID]] = mapped_column(
-        ForeignKey("public.orders.id", ondelete="CASCADE"), nullable=True, index=True
-    )
-    
-    # Тип события (ORDER_CREATED, STEP_RESERVED, STEP_REJECTED и т.д.)
-    event_type: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
-    
-    # Дополнительные данные (JSON)
-    payload: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    
-    # Время создания (журнал append-only, поэтому только created_at)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), index=True
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
-    # Связь с заказом
-    order: Mapped[Optional["Order"]] = relationship(back_populates="events")
+    order: Mapped[Order] = relationship(back_populates="events", lazy="raise")
