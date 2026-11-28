@@ -8,6 +8,37 @@
 
 name: is-number-3
 
+x-simulator: &simulator
+  build:
+    context: .
+    dockerfile: simulators/Dockerfile
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+  environment: &simulator-environment
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: "5432"
+    POSTGRES_USER: ${POSTGRES_USER:-postgres}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    POSTGRES_DB: ${POSTGRES_DB:-orchestrator}
+    SIMULATOR_ADMIN_ENABLED: ${SIMULATOR_ADMIN_ENABLED:-0}
+    SUPPLIER_READ_TIMEOUT_MS: ${SUPPLIER_READ_TIMEOUT_MS:-5000}
+  healthcheck:
+    test:
+      - CMD
+      - python
+      - -c
+      - >-
+        from os import environ; from urllib.request import urlopen;
+        urlopen("http://127.0.0.1:" + environ["SIMULATOR_PORT"] + "/health", timeout=2).close()
+    interval: 5s
+    timeout: 5s
+    retries: 10
+    start_period: 10s
+  networks:
+    - backend
+
 services:
   postgres:
     image: postgres:18
