@@ -137,7 +137,12 @@ RETURNING *;
 (параллельно по поставщикам) → барьер → повтор. Шаг операции выполняет
 `orchestrator/executor/steps.py`: намерение (TX1) → вызов поставщика вне
 транзакции → результат (TX2). Воркер (ORCH-15) — это цикл, который забирает
-заказы через `claim_orders` и передаёт их в `SagaExecutor`.
+заказы через `claim_orders` и передаёт их в `SagaExecutor`. Параметры цикла —
+`WORKER_POLL_INTERVAL_MS`, `WORKER_BATCH_SIZE`, `WORKER_CONCURRENCY`,
+`WORKER_LEASE_SECONDS` (плюс `WORKER_ID`, по умолчанию hostname-pid); аренда
+отпускается, когда работа по заказу на этом цикле закончена, поэтому заказ может
+подхватить другой воркер. Взятие аренды пишется в журнал событием
+`LEASE_ACQUIRED`, потеря — `LEASE_LOST`.
 
 ### 3.1. Успешный заказ
 
