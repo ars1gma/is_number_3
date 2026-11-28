@@ -6,5 +6,13 @@
 
 from orchestrator.retry.outcome import RETRYABLE, CallCategory
 from orchestrator.retry.policy import RetryPolicy, RetrySettings
+from orchestrator.retry.runner import RetryResult, call_with_retries
 
-__all__ = ["RETRYABLE", "CallCategory", "RetryPolicy", "RetrySettings"]
+__all__ = [
+    "RETRYABLE",
+    "CallCategory",
+    "RetryPolicy",
+    "RetryResult",
+    "RetrySettings",
+    "call_with_retries",
+]
