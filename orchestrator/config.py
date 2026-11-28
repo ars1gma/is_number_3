@@ -9,11 +9,12 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from orchestrator.domain.statuses import Supplier
 from orchestrator.retry.policy import RetryPolicy, RetrySettings
 
 
 class Settings(BaseSettings):
-    """Параметры оркестратора: подключение к PostgreSQL, таймауты и повторы."""
+    """Параметры оркестратора: PostgreSQL, адреса поставщиков, таймауты и повторы."""
 
     postgres_user: str = "postgres"
     postgres_password: str = "postgres"
@@ -25,6 +26,13 @@ class Settings(BaseSettings):
     postgres_db_test: str = "orchestrator_test"
     #: База для тестов миграций (создаётся и удаляется тестами).
     postgres_db_migrations: str = "orchestrator_migrations"
+
+    # Адреса поставщиков (порты — docs/architecture.md). Внутри Docker Compose
+    # вместо localhost указывается имя сервиса, например http://hotel:8102.
+    supplier_airline_url: str = "http://localhost:8101"
+    supplier_hotel_url: str = "http://localhost:8102"
+    supplier_insurance_url: str = "http://localhost:8103"
+    supplier_transfer_url: str = "http://localhost:8104"
 
     # Таймауты и повторы вызовов поставщиков: contracts/retry-policy.md.
     # Значения в миллисекундах, как в документе и в .env-файлах.
@@ -73,6 +81,15 @@ class Settings(BaseSettings):
     def admin_database_url(self) -> str:
         """Служебное подключение к базе `postgres` (создание/удаление баз в тестах)."""
         return self.sqlalchemy_url("postgres")
+
+    def supplier_urls(self) -> dict[Supplier, str]:
+        """Адрес каждого из четырёх поставщиков."""
+        return {
+            Supplier.AIRLINE: self.supplier_airline_url,
+            Supplier.HOTEL: self.supplier_hotel_url,
+            Supplier.INSURANCE: self.supplier_insurance_url,
+            Supplier.TRANSFER: self.supplier_transfer_url,
+        }
 
     def retry_settings(self) -> RetrySettings:
         """Политика повторов из настроек (миллисекунды переводятся в секунды)."""
