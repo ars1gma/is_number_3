@@ -373,7 +373,7 @@ pytest -q                       # тесты хранилища идут на н
 
 - архитектура и принятые решения;
 - модель данных и схема БД (миграции, схемы `public` и `simulators`, транзакции и аренда — [`docs/storage.md`](docs/storage.md));
-- политика повторов, таймаутов и обработки ошибок — [`docs/retry-policy.md`](docs/retry-policy.md);
+- политика повторов, таймаутов и обработки ошибок — [`contracts/retry-policy.md`](contracts/retry-policy.md);
 - уровни и состав тестов — [`docs/test-plan.md`](docs/test-plan.md);
 - описание state machine и сценариев компенсации;
 - инструкция по запуску и показу.

@@ -4,7 +4,7 @@
 Источники правды: [`contracts/supplier.md`](../contracts/supplier.md),
 [`contracts/statuses.md`](../contracts/statuses.md),
 [`contracts/data-model.md`](../contracts/data-model.md),
-[`docs/storage.md`](storage.md), [`docs/retry-policy.md`](retry-policy.md).
+[`docs/storage.md`](storage.md), [`contracts/retry-policy.md`](../contracts/retry-policy.md).
 
 ## 1. Уровни тестов
 
