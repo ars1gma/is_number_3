@@ -25,7 +25,7 @@ from orchestrator.domain.statuses import OrderStatus, StepStatus, Supplier
 from orchestrator.executor.state import StepView, steps_view, to_order_state
 from orchestrator.executor.steps import StepExecutor
 from orchestrator.models.order import Order
-from orchestrator.repositories import OrderRepository
+from orchestrator.repositories import EventRepository, OrderRepository
 from orchestrator.repositories.common import UNSET
 from orchestrator.retry.policy import RetrySettings
 from orchestrator.suppliers.factory import build_supplier_clients
@@ -155,6 +155,7 @@ class SagaExecutor:
                 return SagaResult(order_id, iterations=iteration, invalid_state=True)
 
             if not ok:
+                await self._write_lease_lost(order_id, worker_id)
                 return SagaResult(order_id, iterations=iteration, lease_lost=True)
             await self._renew(order_id, worker_id)
 
@@ -270,6 +271,15 @@ class SagaExecutor:
                 worker_id=worker_id,
                 status=status.value,
                 failure_reason=failure_reason,
+            )
+
+    async def _write_lease_lost(self, order_id: uuid.UUID, worker_id: str) -> None:
+        """Запись не прошла: аренда у другого воркера. Фиксируем это в журнале."""
+        async with self._session_factory() as session, session.begin():
+            await EventRepository(session).log(
+                "LEASE_LOST",
+                order_id=order_id,
+                data={"workerId": worker_id},
             )
 
     async def _force_manual(self, order_id: uuid.UUID, worker_id: str, error: str) -> bool:

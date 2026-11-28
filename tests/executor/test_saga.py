@@ -487,3 +487,19 @@ async def test_duplicate_reservation_is_recorded_as_anomaly(
     assert final["AIRLINE"].reservation_id == "res_1", "держим первую бронь"
     events = await read_events(session_factory, order_id)
     assert "ANOMALY_DUPLICATE_RESERVATION" in events
+
+
+async def test_lost_lease_is_recorded_in_journal(
+    session_factory: async_sessionmaker[AsyncSession],
+):
+    """Запись не прошла, потому что аренда у другого воркера: фиксируем в журнале."""
+    simulators = [FakeSimulator(supplier) for supplier in ALL_SUPPLIERS]
+    order_id = await make_claimed_order(session_factory, worker=OTHER_WORKER)
+    saga = build_saga(session_factory, simulators, FakeClock(START))
+
+    result = await saga.run_order(order_id, worker_id=WORKER)
+
+    assert result.lease_lost is True
+    events = await read_events(session_factory, order_id)
+    assert "LEASE_LOST" in events
+    assert "LEASE_ACQUIRED" in events

@@ -155,7 +155,19 @@ class OrderRepository:
                 "batch": limit,
             },
         )
-        return list(result.scalars().all())
+        order_ids = list(result.scalars().all())
+        if order_ids:
+            # Журнал: аренда взята (contracts/data-model.md §5), в той же транзакции.
+            self.session.add_all(
+                Event(
+                    order_id=order_id,
+                    type="LEASE_ACQUIRED",
+                    data={"workerId": worker_id},
+                )
+                for order_id in order_ids
+            )
+            await self.session.flush()
+        return order_ids
 
     async def renew_lease(
         self, order_id: uuid.UUID, *, worker_id: str, lease_seconds: int = 30

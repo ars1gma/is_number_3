@@ -139,5 +139,24 @@ async def test_set_status_writes_event(db_session: AsyncSession) -> None:
     events = (
         await db_session.scalars(select(Event).where(Event.order_id == order.id).order_by(Event.id))
     ).all()
-    assert [event.type for event in events] == ["ORDER_CREATED", "ORDER_STATUS_CHANGED"]
+    assert [event.type for event in events] == [
+        "ORDER_CREATED",
+        "LEASE_ACQUIRED",
+        "ORDER_STATUS_CHANGED",
+    ]
     assert events[-1].data == {"from": "PENDING", "to": "COMPENSATING"}
+
+
+async def test_claim_writes_lease_acquired_event(db_session: AsyncSession) -> None:
+    """Взятие аренды видно в журнале (contracts/data-model.md §5)."""
+    repo = OrderRepository(db_session)
+    order, _ = await repo.create_order(idempotency_key="key-10", request_hash="hash")
+
+    claimed = await repo.claim_orders(worker_id="worker-1", limit=10)
+
+    assert claimed == [order.id]
+    events = (
+        await db_session.scalars(select(Event).where(Event.order_id == order.id).order_by(Event.id))
+    ).all()
+    assert [event.type for event in events] == ["ORDER_CREATED", "LEASE_ACQUIRED"]
+    assert events[-1].data == {"workerId": "worker-1"}
