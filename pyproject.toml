@@ -15,3 +15,9 @@ ignore = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["orchestrator"]
+
+[tool.coverage.run]
+# SQLAlchemy выполняет синхронную работу внутри greenlet: без этой опции
+# coverage не видит код после `await` в асинхронных функциях.
+concurrency = ["greenlet", "thread"]
+source = ["orchestrator"]

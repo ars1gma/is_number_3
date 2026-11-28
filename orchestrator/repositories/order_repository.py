@@ -131,6 +131,18 @@ class OrderRepository:
         )
         return result.scalar_one_or_none()
 
+    async def list_orders(self, *, limit: int = 20, offset: int = 0) -> tuple[list[Order], int]:
+        """Страница заказов (новые сверху) и их общее количество."""
+        total = await self.session.scalar(select(func.count()).select_from(Order))
+        result = await self.session.execute(
+            select(Order)
+            .order_by(Order.created_at.desc(), Order.id)
+            .offset(offset)
+            .limit(limit)
+            .options(selectinload(Order.steps))
+        )
+        return list(result.scalars().all()), int(total or 0)
+
     async def get_by_idempotency_key(self, idempotency_key: str) -> Order | None:
         """Заказ вместе с шагами по ключу идемпотентности."""
         result = await self.session.execute(

@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     cancel_backoff_max_ms: int = 10000
     backoff_jitter: float = 0.2
 
+    # API оркестратора (ORCH-16).
+    api_host: str = "0.0.0.0"
+    api_port: int = 8000
+
     # Фоновый воркер (ORCH-15): как часто искать заказы, сколько брать за раз,
     # сколько заказов вести параллельно и на какой срок брать аренду.
     worker_poll_interval_ms: int = 1000
