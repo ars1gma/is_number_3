@@ -26,6 +26,8 @@ jobs:
     env:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
+      # psql/createdb не читают POSTGRES_PASSWORD: пароль для них — PGPASSWORD.
+      PGPASSWORD: postgres
       POSTGRES_HOST: localhost
       POSTGRES_PORT: 5432
       POSTGRES_DB: orchestrator
@@ -50,7 +52,8 @@ jobs:
 
       - name: Миграции на чистой базе
         run: |
-          psql -h "$POSTGRES_HOST" -U "$POSTGRES_USER" -c "create database $POSTGRES_DB;"
+          psql -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d postgres \
+            -v ON_ERROR_STOP=1 -c "create database \"$POSTGRES_DB\";"
           alembic upgrade head
           alembic check
 
