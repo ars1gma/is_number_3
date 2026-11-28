@@ -70,9 +70,7 @@ _TO_CANCEL = frozenset(
 )
 
 # В PENDING таких статусов быть не может: отмена идёт только в компенсации.
-_NOT_ALLOWED_IN_PENDING = frozenset(
-    {StepStatus.CANCELLING, StepStatus.CANCEL_FAILED}
-)
+_NOT_ALLOWED_IN_PENDING = frozenset({StepStatus.CANCELLING, StepStatus.CANCEL_FAILED})
 
 
 def decide(
@@ -96,16 +94,12 @@ def decide(
     return _decide_compensating(order)
 
 
-def _decide_pending(
-    order: OrderState, now: datetime, unknown_deadline: timedelta
-) -> Decision:
+def _decide_pending(order: OrderState, now: datetime, unknown_deadline: timedelta) -> Decision:
     steps = _ordered(order)
 
     bad = [s for s in steps if s.status in _NOT_ALLOWED_IN_PENDING]
     if bad:
-        raise InvalidStateError(
-            f"Заказ PENDING, но шаг {bad[0].supplier} в {bad[0].status}"
-        )
+        raise InvalidStateError(f"Заказ PENDING, но шаг {bad[0].supplier} в {bad[0].status}")
 
     # 1. Брошенные после падения вызовы: исход неизвестен.
     in_flight = _with_status(steps, _IN_FLIGHT)
@@ -132,9 +126,7 @@ def _decide_pending(
 
     # 4. UNKNOWN нельзя считать ни успехом, ни отказом: выясняем.
     if unknown:
-        return Decision(
-            Action.RESOLVE_UNKNOWN, suppliers=tuple(s.supplier for s in unknown)
-        )
+        return Decision(Action.RESOLVE_UNKNOWN, suppliers=tuple(s.supplier for s in unknown))
 
     # 5. Барьер пройден: все шаги в известном состоянии.
     if failure_reason is not None:
@@ -150,9 +142,7 @@ def _decide_pending(
 
     # 7. confirm отправляем, только когда все зарезервированы.
     if all(s.status in (StepStatus.RESERVED, StepStatus.CONFIRMED) for s in steps):
-        return Decision(
-            Action.CONFIRM, suppliers=_with_status(steps, {StepStatus.RESERVED})
-        )
+        return Decision(Action.CONFIRM, suppliers=_with_status(steps, {StepStatus.RESERVED}))
 
     raise InvalidStateError(  # pragma: no cover — защитная ветка
         f"Непредусмотренное состояние: {[(s.supplier, s.status) for s in steps]}"

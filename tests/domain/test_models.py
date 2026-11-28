@@ -1,5 +1,5 @@
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -11,7 +11,7 @@ from orchestrator.domain.statuses import (
     Supplier,
 )
 
-NOW = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 
 
 def planned_steps() -> tuple[StepState, ...]:
@@ -32,7 +32,7 @@ def test_order_with_missing_step_is_invalid():
 
 
 def test_order_with_duplicated_supplier_is_invalid():
-    steps = planned_steps()[:3] + (StepState(Supplier.AIRLINE, StepStatus.PLANNED),)
+    steps = (*planned_steps()[:3], StepState(Supplier.AIRLINE, StepStatus.PLANNED))
 
     with pytest.raises(InvalidStateError):
         OrderState(OrderStatus.PENDING, steps)

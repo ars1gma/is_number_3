@@ -33,13 +33,9 @@ class StepState:
     def __post_init__(self) -> None:
         if self.status is StepStatus.UNKNOWN:
             if self.pending_operation is None:
-                raise InvalidStateError(
-                    f"{self.supplier}: для UNKNOWN нужен pending_operation"
-                )
+                raise InvalidStateError(f"{self.supplier}: для UNKNOWN нужен pending_operation")
             if self.unknown_since is None:
-                raise InvalidStateError(
-                    f"{self.supplier}: для UNKNOWN нужен unknown_since"
-                )
+                raise InvalidStateError(f"{self.supplier}: для UNKNOWN нужен unknown_since")
 
 
 @dataclass(frozen=True)

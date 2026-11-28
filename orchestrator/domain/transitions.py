@@ -12,12 +12,8 @@ class InvalidTransitionError(ValueError):
 
 
 ORDER_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
-    OrderStatus.PENDING: frozenset(
-        {OrderStatus.CONFIRMED, OrderStatus.COMPENSATING}
-    ),
-    OrderStatus.COMPENSATING: frozenset(
-        {OrderStatus.CANCELLED, OrderStatus.MANUAL_INTERVENTION}
-    ),
+    OrderStatus.PENDING: frozenset({OrderStatus.CONFIRMED, OrderStatus.COMPENSATING}),
+    OrderStatus.COMPENSATING: frozenset({OrderStatus.CANCELLED, OrderStatus.MANUAL_INTERVENTION}),
     OrderStatus.CONFIRMED: frozenset(),
     OrderStatus.CANCELLED: frozenset(),
     OrderStatus.MANUAL_INTERVENTION: frozenset(),

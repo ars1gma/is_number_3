@@ -16,7 +16,7 @@ from orchestrator.domain.transitions import (
     ensure_step_transition,
 )
 
-O = OrderStatus
+ORDER = OrderStatus
 S = StepStatus
 
 
@@ -31,10 +31,10 @@ def test_tables_cover_every_status():
 @pytest.mark.parametrize(
     "current, new",
     [
-        (O.PENDING, O.CONFIRMED),
-        (O.PENDING, O.COMPENSATING),
-        (O.COMPENSATING, O.CANCELLED),
-        (O.COMPENSATING, O.MANUAL_INTERVENTION),
+        (ORDER.PENDING, ORDER.CONFIRMED),
+        (ORDER.PENDING, ORDER.COMPENSATING),
+        (ORDER.COMPENSATING, ORDER.CANCELLED),
+        (ORDER.COMPENSATING, ORDER.MANUAL_INTERVENTION),
     ],
 )
 def test_allowed_order_transitions(current, new):
@@ -45,10 +45,10 @@ def test_allowed_order_transitions(current, new):
 @pytest.mark.parametrize(
     "current, new",
     [
-        (O.PENDING, O.CANCELLED),  # отмена только через компенсацию
-        (O.PENDING, O.MANUAL_INTERVENTION),
-        (O.COMPENSATING, O.CONFIRMED),
-        (O.COMPENSATING, O.PENDING),
+        (ORDER.PENDING, ORDER.CANCELLED),  # отмена только через компенсацию
+        (ORDER.PENDING, ORDER.MANUAL_INTERVENTION),
+        (ORDER.COMPENSATING, ORDER.CONFIRMED),
+        (ORDER.COMPENSATING, ORDER.PENDING),
     ],
 )
 def test_forbidden_order_transitions(current, new):
