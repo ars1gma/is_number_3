@@ -1,0 +1,44 @@
+# Базовая инфраструктура проекта: один экземпляр PostgreSQL.
+#
+# Пока в Compose есть только база: контейнеры оркестратора и имитаторов появятся
+# отдельными задачами. Подробности — docs/storage.md и README.
+#
+# Запуск:  docker compose up -d postgres
+# Данные:  том postgres-data (переживает перезапуск; удаляется только `down -v`).
+
+name: is-number-3
+
+services:
+  postgres:
+    image: postgres:18
+    container_name: is-number-3-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-orchestrator}
+      # Схемы public/simulators создаются при первой инициализации тома.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+    ports:
+      # Наружу отдаём только порт базы: с хоста к ней подключаются приложение и psql.
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-orchestrator}
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - backend
+
+volumes:
+  postgres-data:
+
+networks:
+  backend:
+    driver: bridge

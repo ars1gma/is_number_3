@@ -1,0 +1,37 @@
+# Что не попадает в контекст сборки Docker-образов сервисов.
+# Образов пока нет: файл задаёт правила на будущее (см. README).
+
+# Git и инфраструктура репозитория
+.git
+.gitignore
+.github
+docker-compose.yml
+
+# Секреты и локальные настройки
+.env
+.env.*
+!.env.example
+
+# Python: окружения, кеши, артефакты
+.venv
+venv
+env
+__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+.ruff_cache
+.coverage
+.coverage.*
+htmlcov
+coverage.xml
+
+# Локальные данные и служебные каталоги
+.tmp
+*.log
+.DS_Store
+
+# Документация и тесты в образы не нужны
+docs
+tests
+*.md
