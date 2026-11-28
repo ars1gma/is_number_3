@@ -1,9 +1,5 @@
-# Базовая инфраструктура проекта: один экземпляр PostgreSQL.
-#
-# Пока в Compose есть только база: контейнеры оркестратора и имитаторов появятся
-# отдельными задачами. Подробности — docs/storage.md и README.
-#
-# Запуск:  docker compose up -d postgres
+# PostgreSQL, авиакомпания и гостиница.
+# Запуск: docker compose up -d --build --wait airline
 # Данные:  том postgres-data (переживает перезапуск; удаляется только `down -v`).
 
 name: is-number-3
@@ -20,7 +16,7 @@ services:
       # Схемы public/simulators создаются при первой инициализации тома.
       POSTGRES_INITDB_ARGS: "--encoding=UTF8"
     ports:
-      # Наружу отдаём только порт базы: с хоста к ней подключаются приложение и psql.
+      # С хоста к базе подключаются приложение и psql.
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       # В образах postgres:18+ данные лежат в подкаталоге версии
@@ -38,6 +34,48 @@ services:
       start_period: 10s
     networks:
       - backend
+
+  airline: &simulator
+    build:
+      context: .
+      dockerfile: simulators/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &simulator-environment
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-orchestrator}
+      SIMULATOR_ADMIN_ENABLED: ${SIMULATOR_ADMIN_ENABLED:-0}
+      SUPPLIER_READ_TIMEOUT_MS: ${SUPPLIER_READ_TIMEOUT_MS:-5000}
+    ports:
+      - "127.0.0.1:${AIRLINE_PORT:-8101}:8101"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          from os import environ; from urllib.request import urlopen;
+          urlopen("http://127.0.0.1:" + environ["SIMULATOR_PORT"] + "/health", timeout=2).close()
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - backend
+
+  hotel:
+    <<: *simulator
+    environment:
+      <<: *simulator-environment
+      SIMULATOR_APP: simulators.hotel:app
+      SIMULATOR_PORT: "8102"
+    ports:
+      - "127.0.0.1:${HOTEL_PORT:-8102}:8102"
 
 volumes:
   postgres-data:
