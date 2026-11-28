@@ -1,1 +1,13 @@
-Generic single-database configuration.
+# Миграции Alembic
+
+Соглашения по миграциям, схемам и транзакциям — [`docs/storage.md`](../docs/storage.md).
+Источник правды по таблицам — [`contracts/data-model.md`](../contracts/data-model.md).
+
+Коротко:
+
+- Миграции оркестратора управляют **только схемой `public`**; таблицы имитаторов
+  живут в схеме `simulators` и описываются их собственными миграциями.
+- Таблица версий оркестратора — `public.alembic_version`.
+- Новая миграция: `alembic revision --autogenerate --rev-id <номер>_<имя> -m "..."`,
+  затем проверка `alembic upgrade head && alembic check`.
+- Уже влитые ревизии не переписываем: добавляем новую.
