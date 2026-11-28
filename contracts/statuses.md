@@ -75,6 +75,7 @@ stateDiagram-v2
     PLANNED --> RESERVING: начало работы (намерение записано в БД)
     RESERVING --> RESERVED: 200 RESERVED
     RESERVING --> REJECTED: 200 REJECTED
+    RESERVING --> CANCELLED: 200 CANCELLED (по ключу уже «надгробие»)
     RESERVING --> UNKNOWN: ретраи исчерпаны, ответ неясен
     RESERVED --> CONFIRMING: все 4 шага RESERVED
     CONFIRMING --> CONFIRMED: 200 CONFIRMED
@@ -102,6 +103,7 @@ stateDiagram-v2
 | `PLANNED` | заказ ушёл в компенсацию | `CANCELLED` | поставщика не вызываем |
 | `RESERVING` | `200 RESERVED` | `RESERVED` | сохранить `reservation_id` |
 | `RESERVING` | `200 REJECTED` | `REJECTED` | сохранить причину |
+| `RESERVING` | `200 CANCELLED` (по ключу уже стоит «надгробие») | `CANCELLED` | брони нет, отменять нечего; запоздавший `reserve` не оживляет отменённую бронь |
 | `RESERVING` | ретраи исчерпаны | `UNKNOWN` | `pending_operation = RESERVE`, `unknown_since = now()` |
 | `RESERVED` | все 4 шага `RESERVED` | `CONFIRMING` | записать намерение в БД |
 | `RESERVED` | заказ ушёл в компенсацию | `CANCELLING` | |
