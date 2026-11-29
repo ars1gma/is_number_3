@@ -20,11 +20,16 @@
 
 | Маркер | Смысл | Когда запускается |
 |---|---|---|
-| `storage` | нужен PostgreSQL | обычный прогон (сервис в CI) |
-| `contract` | нужны имитаторы по HTTP | CI-job с `docker compose up` |
-| `contract_restart` | нужен перезапуск контейнера имитатора | CI-job с compose |
-| `integration` | нужен весь стек | CI-job с compose |
-| `e2e_restart` | перезапуск оркестратора/имитатора в сценарии | CI-job с compose |
+| `storage` | нужен PostgreSQL | обычный прогон (job `tests`, сервис в CI) |
+| `contract` | нужны имитаторы по HTTP | CI-job `contract`: `docker compose up` + `pytest -m contract` |
+| `contract_restart` | нужен перезапуск контейнера имитатора | CI-job `contract`: `pytest -m contract_restart` |
+| `integration` | нужен весь стек | CI-job `integration`: `docker compose up` + `pytest -m integration` |
+| `e2e_restart` | перезапуск оркестратора/имитатора в сценарии | CI-job `integration`: `pytest -m e2e_restart` |
+
+Job'ы `contract` и `integration` пропускают прогон, пока тестов с этими маркерами
+нет (ORCH-21, ORCH-22), и начинают работать сразу после их появления. Маркеры
+объявлены в `pytest.ini`, прогон идёт со `--strict-markers`: опечатка в маркере —
+ошибка, а не молчаливый пропуск тестов.
 
 В обычном прогоне `pytest` тесты, которым нужен стек, должны **скипаться** с
 понятной причиной (`имитаторы не запущены: задайте адреса SUPPLIER_*_URL`), а не
