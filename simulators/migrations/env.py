@@ -9,9 +9,33 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from orchestrator.config import get_settings
 
+SIMULATOR_SCHEMA = "simulators"
+
+
+def _include_name(name: str | None, type_: str, parent_names: dict) -> bool:
+    """Пускает в сравнение только схему имитаторов."""
+    if type_ == "schema":
+        return name in (SIMULATOR_SCHEMA, None)
+    return True
+
+
+def _include_object(
+    object_: object, name: str | None, type_: str, reflected: bool, compare_to: object
+) -> bool:
+    """Миграции имитаторов не создают и не удаляют объекты чужих схем (в том числе public)."""
+    if type_ == "table":
+        return getattr(object_, "schema", None) in (SIMULATOR_SCHEMA, None)
+    return True
+
 
 def _configure(**kwargs: object) -> None:
-    context.configure(version_table_schema="simulators", include_schemas=True, **kwargs)
+    context.configure(
+        version_table_schema=SIMULATOR_SCHEMA,
+        include_schemas=True,
+        include_name=_include_name,
+        include_object=_include_object,
+        **kwargs,
+    )
 
 
 def _migrate(connection: Connection) -> None:

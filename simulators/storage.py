@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from orchestrator.domain.statuses import Supplier
 
-from .behavior import Mode, clear_rules, consume_duplicate, consume_mode
+from .behavior import clear_rules, consume_duplicate, consume_reject
 from .schemas import ReservationResponse, ReserveRequest
 
 _FIND = text("""
@@ -69,8 +69,13 @@ class IdempotencyKeyReusedError(ValueError):
 
 
 async def reserve(
-    session: AsyncSession, supplier: Supplier, request: ReserveRequest, *, delayed: bool = False
-) -> tuple[ReservationResponse | None, Mode]:
+    session: AsyncSession, supplier: Supplier, request: ReserveRequest
+) -> ReservationResponse:
+    """Резервирование: идемпотентно по ключу, с «надгробиями» и режимами REJECT/DUPLICATE.
+
+    Счётчик тела (`request_hash`) позволяет отличить повтор того же запроса от
+    переиспользования ключа с другими данными (`422 IDEMPOTENCY_KEY_REUSED`).
+    """
     body = {"orderId": request.orderId, "payload": request.payload}
     canonical_body = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     request_hash = sha256(canonical_body.encode()).hexdigest()
@@ -85,19 +90,11 @@ async def reserve(
 
     async with session.begin():
         inserted = await session.execute(_INSERT, values)
-        mode: Mode = "OK"
         inserted_id = inserted.scalar_one_or_none()
-        if inserted_id is not None and not delayed:
-            mode = await consume_mode(session, supplier, "reserve")
-            if mode == "ERROR":
-                # Отменяем только вставку этой транзакции. Счётчик правила фиксируем.
-                await session.execute(
-                    text("DELETE FROM simulators.reservations WHERE id = :id"),
-                    {"id": inserted_id},
-                )
-                return None, mode
-            if mode == "REJECT":
-                await session.execute(_REJECT, identity)
+        if inserted_id is not None and await consume_reject(session, supplier, "reserve"):
+            # REJECT действует на новую бронь: она сохраняется со статусом REJECTED.
+            await session.execute(_REJECT, identity)
+
         result = await session.execute(_FIND, identity)
         row = result.mappings().one()
         # Отмена до первого reserve сохраняет пустой хеш: запроса ещё не было.
@@ -105,14 +102,12 @@ async def reserve(
             raise IdempotencyKeyReusedError
         if (
             inserted_id is None
-            and not delayed
             and row["status"] in ("RESERVED", "CONFIRMED")
             and await consume_duplicate(session, supplier)
         ):
             duplicate = await session.execute(_INSERT_DUPLICATE, values)
-            return ReservationResponse.model_validate(dict(duplicate.mappings().one())), "DUPLICATE"
-        reservation = ReservationResponse.model_validate(dict(row))
-    return reservation, mode
+            return ReservationResponse.model_validate(dict(duplicate.mappings().one()))
+        return ReservationResponse.model_validate(dict(row))
 
 
 async def find_reservation(
@@ -124,19 +119,20 @@ async def find_reservation(
 
 
 async def confirm_reservation(
-    session: AsyncSession, supplier: Supplier, key: str, *, delayed: bool = False
+    session: AsyncSession, supplier: Supplier, key: str
 ) -> ReservationResponse | None:
+    """Подтверждение: только RESERVED; режим REJECT отменяет бронь вместо подтверждения."""
     identity = {"supplier": supplier.value, "key": key}
     async with session.begin():
         current = await session.execute(text(_FIND.text + " FOR UPDATE"), identity)
         row = current.mappings().one_or_none()
         if row is None:
             return None
-        if row["status"] == "RESERVED":
-            rejects = not delayed and await consume_mode(session, supplier, "confirm") == "REJECT"
-            await session.execute(_CANCEL if rejects else _CONFIRM, identity)
-            return await find_reservation(session, supplier, key)
-        return ReservationResponse.model_validate(dict(row))
+        if row["status"] != "RESERVED":
+            return ReservationResponse.model_validate(dict(row))
+        rejects = await consume_reject(session, supplier, "confirm")
+        await session.execute(_CANCEL if rejects else _CONFIRM, identity)
+        return await find_reservation(session, supplier, key)
 
 
 async def cancel_reservation(
