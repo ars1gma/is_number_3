@@ -301,7 +301,11 @@ curl -s http://localhost:8000/ready           # база и миграции г�
 curl -s -X POST http://localhost:8000/orders \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: demo-1' \
-  -d '{"from": "Казань", "to": "Москва", "date": "2026-12-20", "travelers": 2}'
+  -d '{"from": "Казань", "to": "Москва", "date": "2026-12-20",
+       "travelers": [{"firstName": "Иван", "lastName": "Иванов"}],
+       "hotel": {"city": "Москва", "checkIn": "2026-12-20", "checkOut": "2026-12-23"},
+       "insurance": {"plan": "BASIC"},
+       "transfer": {"pickup": "Аэропорт Казань", "dropoff": "Отель", "time": "2026-12-20T09:30:00"}}'
 ```
 
 Локально без Docker: `alembic upgrade head && python -m orchestrator.api`

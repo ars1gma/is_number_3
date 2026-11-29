@@ -45,19 +45,36 @@ POST /orders
 Idempotency-Key: 8f14e45f-ea0d-4d1f-9f1a-6a1f2b3c4d5e
 ```
 
-Тело — объект с данными поездки: города, даты, путешественники, параметры отеля.
-Содержимое фиксируется продуктовыми требованиями и раскладывается по поставщикам
-в executor'е (см. [`supplier.md`](supplier.md) §7); API сохраняет его как есть.
+Тело — заказ поездки целиком. Все поля обязательны: незаполненный или
+некорректный блок — `422 VALIDATION_ERROR` сразу, до запуска Saga, а не отказ
+поставщика в середине обработки. Лишние поля запрещены (опечатка в имени поля —
+ошибка).
+
+| Поле | Тип | Смысл |
+|---|---|---|
+| `from`, `to` | строка | города поездки (для авиакомпании) |
+| `date` | дата `YYYY-MM-DD` | дата поездки |
+| `travelers` | массив, минимум 1 | `{ "firstName", "lastName" }`; в бронь поставщика идёт первый путешественник |
+| `hotel` | объект | `city`, `checkIn`, `checkOut` (`checkOut` позже `checkIn` и позже `date`) |
+| `insurance` | объект | `plan` (`BASIC`/`EXTENDED`), необязательные `from`/`to` — период страховки; без них берётся `date`…`hotel.checkOut` |
+| `transfer` | объект | `pickup`, `dropoff`, `time` (дата и время подачи) |
 
 ```json
 {
   "from": "Казань",
   "to": "Москва",
   "date": "2026-12-20",
-  "travelers": 2,
-  "hotel": { "stars": 4, "nights": 3 }
+  "travelers": [{ "firstName": "Иван", "lastName": "Иванов" }],
+  "hotel": { "city": "Москва", "checkIn": "2026-12-20", "checkOut": "2026-12-23" },
+  "insurance": { "plan": "BASIC" },
+  "transfer": { "pickup": "Аэропорт Казань", "dropoff": "Отель", "time": "2026-12-20T09:30:00" }
 }
 ```
+
+Оркестратор сохраняет заказ как есть в `orders.payload` и тут же раскладывает его
+в `payload` каждого шага по [`supplier.md`](supplier.md) §7 — поставщику уходит
+только его часть, поэтому одна и та же поездка попадает в четыре разных формата
+(например, `from`/`to` у авиакомпании — города, а у страховки — даты периода).
 
 Ответ `202 Accepted` — заказ принят и поставлен в обработку (обработку ведёт
 воркер, заказ может оставаться в `PENDING` до нескольких секунд):
@@ -67,7 +84,13 @@ Idempotency-Key: 8f14e45f-ea0d-4d1f-9f1a-6a1f2b3c4d5e
   "id": "3f8c1f1e-6c2a-4e2f-9b7d-2f0c9a1b2c3d",
   "status": "PENDING",
   "failureReason": null,
-  "payload": { "from": "Казань", "to": "Москва", "date": "2026-12-20", "travelers": 2 },
+  "payload": {
+    "from": "Казань", "to": "Москва", "date": "2026-12-20",
+    "travelers": [{ "firstName": "Иван", "lastName": "Иванов" }],
+    "hotel": { "city": "Москва", "checkIn": "2026-12-20", "checkOut": "2026-12-23" },
+    "insurance": { "plan": "BASIC" },
+    "transfer": { "pickup": "Аэропорт Казань", "dropoff": "Отель", "time": "2026-12-20T09:30:00" }
+  },
   "createdAt": "2026-11-29T12:00:00Z",
   "updatedAt": "2026-11-29T12:00:00Z",
   "steps": [
@@ -153,7 +176,11 @@ GET /orders/{orderId}/events
 curl -s -X POST http://localhost:8000/orders \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: demo-1' \
-  -d '{"from": "Казань", "to": "Москва", "date": "2026-12-20", "travelers": 2}'
+  -d '{"from": "Казань", "to": "Москва", "date": "2026-12-20",
+       "travelers": [{"firstName": "Иван", "lastName": "Иванов"}],
+       "hotel": {"city": "Москва", "checkIn": "2026-12-20", "checkOut": "2026-12-23"},
+       "insurance": {"plan": "BASIC"},
+       "transfer": {"pickup": "Аэропорт Казань", "dropoff": "Отель", "time": "2026-12-20T09:30:00"}}'
 
 curl -s http://localhost:8000/orders/<id>
 curl -s http://localhost:8000/orders/<id>/events
