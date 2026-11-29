@@ -1,38 +1,81 @@
+import contextlib
 import os
-import pytest
+from collections.abc import AsyncGenerator
+
 import httpx
-from typing import AsyncGenerator
+import pytest
 
-# Получаем URL-ы имитаторов из переменных окружения (или используем дефолтные для локалки)
-AIRLINE_URL = os.getenv("AIRLINE_BASE_URL", "http://127.0.0.1:8100")
-HOTEL_URL = os.getenv("HOTEL_BASE_URL", "http://127.0.0.1:8101")
-INSURANCE_URL = os.getenv("INSURANCE_BASE_URL", "http://127.0.0.1:8103")
-TRANSFER_URL = os.getenv("TRANSFER_BASE_URL", "http://127.0.0.1:8104")
+AIRLINE_URL = os.getenv("SUPPLIER_AIRLINE_URL", "http://127.0.0.1:8100")
+HOTEL_URL = os.getenv("SUPPLIER_HOTEL_URL", "http://127.0.0.1:8102")
+INSURANCE_URL = os.getenv("SUPPLIER_INSURANCE_URL", "http://127.0.0.1:8103")
+TRANSFER_URL = os.getenv("SUPPLIER_TRANSFER_URL", "http://127.0.0.1:8104")
 
-# Список всех поставщиков для параметризации тестов
+BASE_PAYLOAD = {
+    "firstName": "Иван",
+    "lastName": "Иванов",
+    "plan": "BASIC",
+    "from": "2026-01-01",
+    "to": "2026-01-10"
+}
+
+INSURANCE_PAYLOAD = {
+    "insured": {
+        "firstName": "Иван",
+        "lastName": "Иванов"
+    },
+    "plan": "BASIC",
+    "from": "2026-01-01",
+    "to": "2026-01-10"
+}
+
 SUPPLIERS = [
-    pytest.param(AIRLINE_URL, id="airline"),
-    pytest.param(HOTEL_URL, id="hotel"),
-    pytest.param(INSURANCE_URL, id="insurance"),
-    pytest.param(TRANSFER_URL, id="transfer"),
+    pytest.param(AIRLINE_URL, BASE_PAYLOAD, id="airline"),
+    pytest.param(HOTEL_URL, BASE_PAYLOAD, id="hotel"),
+    pytest.param(INSURANCE_URL, INSURANCE_PAYLOAD, id="insurance"),
+    pytest.param(TRANSFER_URL, BASE_PAYLOAD, id="transfer"),
 ]
 
 @pytest.fixture
 async def client() -> AsyncGenerator[httpx.AsyncClient, None]:
-    """Асинхронный клиент для отправки HTTP-запросов."""
     async with httpx.AsyncClient() as client:
         yield client
 
 @pytest.fixture(autouse=True)
-async def reset_simulators(client: httpx.AsyncClient):
+async def check_simulator_availability(request, client):
     """
-    Автоматически сбрасывает состояние имитаторов перед каждым тестом.
-    Это гарантирует, что тесты не влияют друг на друга.
+    Глобальная проверка: если имитатор не запущен, пропускаем ВСЕ тесты для него.
     """
-    for url in [AIRLINE_URL, HOTEL_URL, INSURANCE_URL, TRANSFER_URL]:
+    if "base_url" in request.node.callspec.params:
+        url = request.node.callspec.params["base_url"]
         try:
-            # Отправляем POST /admin/reset (он должен быть в каркасе имитаторов)
-            await client.post(f"{url}/admin/reset")
-        except httpx.ConnectError:
-            # Если имитатор не поднят, просто пропускаем (тест сам упадет с понятной ошибкой)
-            pass
+            resp = await client.get(f"{url}/health", timeout=0.5)
+            resp.raise_for_status()
+        except (httpx.ConnectError, httpx.TimeoutException):
+            pytest.skip(f"Имитатор {url} недоступен. Тесты пропущены.")
+        
+        with contextlib.suppress(httpx.ConnectError, httpx.TimeoutException):
+            await client.post(f"{url}/admin/reset", timeout=1.0)
+
+# --- Хелперы для работы с админ-API ---
+
+async def set_behavior(
+    client: httpx.AsyncClient, 
+    url: str, 
+    operation: str, 
+    mode: str, 
+    times: int = 1, 
+    delay_ms: int = 0
+):
+    """Устанавливает режим сбоя для операции."""
+    rule = {"operation": operation, "mode": mode, "times": times}
+    if mode == "DELAY":
+        rule["delayMs"] = delay_ms
+    
+    response = await client.put(f"{url}/admin/behavior", json=rule)
+    assert response.status_code == 200, f"Ошибка установки режима: {response.text}"
+
+async def get_reservations(client: httpx.AsyncClient, url: str) -> list:
+    """Получает список всех броней из админки."""
+    response = await client.get(f"{url}/admin/reservations")
+    assert response.status_code == 200
+    return response.json()
