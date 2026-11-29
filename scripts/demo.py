@@ -1,0 +1,523 @@
+"""Демонстрационные сценарии оркестратора (ORCH-23).
+
+Скрипт для показа заказчику: каждый сценарий сам готовит стенд (сброс
+имитаторов, режимы сбоев), создаёт заказ через API, следит за статусами,
+проверяет итог и печатает OK/FAIL с понятной причиной.
+
+Работает только через публичные HTTP API: оркестратор (`/orders`) и
+админ-API имитаторов (`/admin/*`). Нужен поднятый стек:
+
+    docker compose up -d --build --wait
+    python -m scripts.demo                  # все сценарии
+    python -m scripts.demo hotel-reject     # один или несколько по имени
+    python -m scripts.demo --list           # список сценариев
+
+Адреса берутся из окружения: `ORCHESTRATOR_URL` (по умолчанию
+http://localhost:8000) и `SUPPLIER_*_URL` (порты 8101–8104).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import os
+import subprocess
+import sys
+import time
+import uuid
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, TextIO
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[1]
+
+SUPPLIERS = ("AIRLINE", "HOTEL", "INSURANCE", "TRANSFER")
+TERMINAL_STATUSES = frozenset({"CONFIRMED", "CANCELLED", "MANUAL_INTERVENTION"})
+
+#: Поездка для показа: заказ клиента по схеме contracts/api.md §3.
+ORDER_BODY: dict[str, Any] = {
+    "from": "Казань",
+    "to": "Москва",
+    "date": "2027-02-10",
+    "travelers": [{"firstName": "Иван", "lastName": "Иванов"}],
+    "hotel": {"city": "Москва", "checkIn": "2027-02-10", "checkOut": "2027-02-13"},
+    "insurance": {"plan": "BASIC"},
+    "transfer": {"pickup": "Аэропорт Внуково", "dropoff": "Отель", "time": "2027-02-10T12:30:00"},
+}
+
+
+class ScenarioError(Exception):
+    """Сценарий не выполнен: в тексте — понятная причина для зрителя."""
+
+
+# --------------------------------------------------------------------------- стенд
+
+
+@dataclass(frozen=True)
+class Stack:
+    """Адреса сервисов стенда."""
+
+    api_url: str
+    simulator_urls: dict[str, str]
+
+    @classmethod
+    def from_env(cls, api_url: str | None = None) -> Stack:
+        return cls(
+            api_url=api_url or os.getenv("ORCHESTRATOR_URL", "http://localhost:8000"),
+            simulator_urls={
+                supplier: os.getenv(f"SUPPLIER_{supplier}_URL", f"http://localhost:{port}")
+                for supplier, port in zip(SUPPLIERS, (8101, 8102, 8103, 8104), strict=True)
+            },
+        )
+
+
+# --------------------------------------------------------------------------- вывод
+
+
+class Printer:
+    """Печать хода показа: шаги, проверки, итоги. Цвет — только в терминале."""
+
+    def __init__(self, out: TextIO = sys.stdout, *, color: bool | None = None) -> None:
+        self.out = out
+        self.color = out.isatty() if color is None else color
+
+    def _paint(self, text: str, code: str) -> str:
+        return f"\033[{code}m{text}\033[0m" if self.color else text
+
+    def line(self, text: str = "") -> None:
+        print(text, file=self.out, flush=True)
+
+    def title(self, text: str) -> None:
+        self.line(self._paint(text, "1"))
+
+    def info(self, text: str) -> None:
+        self.line(self._paint(f"  · {text}", "2"))
+
+    def check(self, ok: bool, text: str) -> None:
+        mark = self._paint("✓", "32") if ok else self._paint("✗", "31")
+        self.line(f"  {mark} {text}")
+
+    def verdict(self, ok: bool, seconds: float, reason: str | None = None) -> None:
+        if ok:
+            self.line(self._paint(f"  OK  ({seconds:.1f} с)", "1;32"))
+        else:
+            self.line(self._paint(f"  FAIL  ({seconds:.1f} с): {reason}", "1;31"))
+
+
+@dataclass
+class Report:
+    """Проверки одного сценария. Первая неудачная проверка останавливает сценарий."""
+
+    printer: Printer
+    checks: list[tuple[bool, str]] = field(default_factory=list)
+
+    def check(self, ok: bool, text: str, *, why: str | None = None) -> None:
+        """Записать проверку; при неудаче — ScenarioError с причиной."""
+        self.checks.append((ok, text))
+        self.printer.check(ok, text)
+        if not ok:
+            raise ScenarioError(why or text)
+
+
+# --------------------------------------------------------------------------- разбор ответов
+
+
+def step_statuses(order: dict[str, Any]) -> dict[str, str]:
+    """Статусы шагов заказа: {"AIRLINE": "CONFIRMED", ...}."""
+    return {step["supplier"]: step["status"] for step in order.get("steps", [])}
+
+
+def describe_steps(order: dict[str, Any]) -> str:
+    statuses = step_statuses(order)
+    return " ".join(f"{supplier}={statuses.get(supplier, '?')}" for supplier in SUPPLIERS)
+
+
+def records_for(
+    records: list[dict[str, Any]], order_id: str, supplier: str
+) -> list[dict[str, Any]]:
+    """Брони имитатора по ключу заказа `{orderId}_{SUPPLIER}`."""
+    key = f"{order_id}_{supplier}"
+    return [record for record in records if record.get("idempotencyKey") == key]
+
+
+def expect_order(
+    report: Report,
+    order: dict[str, Any],
+    *,
+    status: str,
+    steps: dict[str, str],
+    failure_reason: str | None = None,
+) -> None:
+    """Сверить итог заказа: общий статус, статусы шагов и причину отмены."""
+    report.check(
+        order.get("status") == status,
+        f"заказ в статусе {status}",
+        why=f"заказ в {order.get('status')}, ожидался {status} ({describe_steps(order)})",
+    )
+    actual = step_statuses(order)
+    for supplier, expected in steps.items():
+        report.check(
+            actual.get(supplier) == expected,
+            f"{supplier}: {expected}",
+            why=f"шаг {supplier} в {actual.get(supplier)}, ожидался {expected}",
+        )
+    reason = order.get("failureReason")
+    if failure_reason is None:
+        report.check(reason is None, "причины отмены нет", why=f"failureReason={reason!r}")
+    else:
+        report.check(
+            failure_reason in (reason or ""),
+            f"причина отмены: {reason}",
+            why=f"failureReason={reason!r}, ожидалось {failure_reason}",
+        )
+
+
+def expect_one_reservation(
+    report: Report,
+    supplier: str,
+    records: list[dict[str, Any]],
+    order_id: str,
+    *,
+    status: str,
+    needs_id: bool = True,
+) -> dict[str, Any]:
+    """У поставщика ровно одна бронь по ключу заказа, в ожидаемом статусе."""
+    own = records_for(records, order_id, supplier)
+    report.check(
+        len(own) == 1,
+        f"у {supplier} ровно одна бронь по ключу заказа",
+        why=f"у {supplier} {len(own)} броней по ключу заказа — дубль или потеря",
+    )
+    record = own[0]
+    report.check(
+        record.get("status") == status,
+        f"бронь {supplier} у поставщика: {status}",
+        why=f"бронь {supplier} у поставщика в {record.get('status')}, ожидался {status}",
+    )
+    if needs_id:
+        report.check(
+            bool(record.get("reservationId")),
+            f"это настоящая бронь {supplier} (reservationId={record.get('reservationId')})",
+            why=f"у брони {supplier} нет reservationId",
+        )
+    return record
+
+
+# --------------------------------------------------------------------------- клиент стенда
+
+
+class Demo:
+    """Действия со стендом, из которых собираются сценарии."""
+
+    def __init__(
+        self,
+        stack: Stack,
+        client: httpx.AsyncClient,
+        printer: Printer,
+        *,
+        restart: Callable[[Sequence[str]], Awaitable[None]] | None = None,
+        poll_interval: float = 0.5,
+    ) -> None:
+        self.stack = stack
+        self.http = client
+        self.printer = printer
+        self._restart = restart or restart_with_compose
+        self.poll_interval = poll_interval
+
+    # --- подготовка ---
+
+    async def check_stack(self) -> None:
+        """Убедиться, что API и все имитаторы отвечают; иначе — подсказка, как поднять."""
+        targets = {"оркестратор": self.stack.api_url, **self.stack.simulator_urls}
+        for name, url in targets.items():
+            try:
+                response = await self.http.get(f"{url}/health", timeout=3)
+            except httpx.HTTPError as error:
+                raise ScenarioError(
+                    f"{name} ({url}) не отвечает: {type(error).__name__}. "
+                    "Поднимите стек: docker compose up -d --build --wait"
+                ) from error
+            if response.status_code != 200:
+                raise ScenarioError(f"{name} ({url}) /health → {response.status_code}")
+
+    async def reset(self) -> None:
+        """Сбросить брони и режимы сбоев у всех имитаторов (POST /admin/reset)."""
+        for supplier, url in self.stack.simulator_urls.items():
+            response = await self.http.post(f"{url}/admin/reset")
+            if response.status_code != 204:
+                raise ScenarioError(f"{supplier}: /admin/reset → {response.status_code}")
+
+    async def set_behavior(
+        self,
+        supplier: str,
+        operation: str,
+        mode: str,
+        *,
+        times: int | None = 1,
+        delay_ms: int | None = None,
+    ) -> None:
+        """Включить режим сбоя у имитатора (PUT /admin/behavior)."""
+        rule: dict[str, Any] = {"operation": operation, "mode": mode}
+        if times is not None:
+            rule["times"] = times
+        if delay_ms is not None:
+            rule["delayMs"] = delay_ms
+        url = self.stack.simulator_urls[supplier]
+        response = await self.http.put(f"{url}/admin/behavior", json=rule)
+        if response.status_code != 200:
+            raise ScenarioError(f"{supplier}: режим {mode} не принят — {response.text}")
+        count = "до сброса" if times is None else f"{times} раз"
+        extra = f", задержка {delay_ms} мс" if delay_ms else ""
+        self.printer.info(f"режим {supplier}: {operation} → {mode} ({count}{extra})")
+
+    # --- заказ ---
+
+    async def create_order(
+        self, *, key: str | None = None, body: dict[str, Any] | None = None
+    ) -> httpx.Response:
+        return await self.http.post(
+            f"{self.stack.api_url}/orders",
+            json=body or ORDER_BODY,
+            headers={"Idempotency-Key": key or f"demo-{uuid.uuid4()}"},
+        )
+
+    async def place_order(self, *, key: str | None = None) -> dict[str, Any]:
+        """Создать заказ и вернуть его состояние (ответ 202)."""
+        response = await self.create_order(key=key)
+        if response.status_code != 202:
+            raise ScenarioError(f"POST /orders → {response.status_code}: {response.text}")
+        order = response.json()
+        self.printer.info(f"заказ создан: {order['id']}")
+        return order
+
+    async def order(self, order_id: str) -> dict[str, Any]:
+        response = await self.http.get(f"{self.stack.api_url}/orders/{order_id}")
+        if response.status_code != 200:
+            raise ScenarioError(f"GET /orders/{order_id} → {response.status_code}")
+        return response.json()
+
+    async def events(self, order_id: str) -> list[dict[str, Any]]:
+        response = await self.http.get(f"{self.stack.api_url}/orders/{order_id}/events")
+        if response.status_code != 200:
+            raise ScenarioError(f"GET /orders/{order_id}/events → {response.status_code}")
+        return response.json()["items"]
+
+    async def reservations(self, supplier: str) -> list[dict[str, Any]]:
+        url = self.stack.simulator_urls[supplier]
+        response = await self.http.get(f"{url}/admin/reservations")
+        if response.status_code != 200:
+            raise ScenarioError(f"{supplier}: /admin/reservations → {response.status_code}")
+        return response.json()
+
+    async def wait_for(
+        self,
+        order_id: str,
+        done: Callable[[dict[str, Any]], bool],
+        *,
+        timeout: float,
+        what: str,
+    ) -> dict[str, Any]:
+        """Опрашивать заказ, печатая каждое изменение статусов, пока не выполнится `done`."""
+        started = time.monotonic()
+        last: tuple[str, str] | None = None
+        order: dict[str, Any] = {}
+        while time.monotonic() - started < timeout:
+            try:
+                order = await self.order(order_id)
+            except (httpx.HTTPError, ScenarioError):
+                # API может перезапускаться (сценарий с рестартом) — ждём дальше.
+                await asyncio.sleep(self.poll_interval)
+                continue
+            snapshot = (order["status"], describe_steps(order))
+            if snapshot != last:
+                elapsed = time.monotonic() - started
+                self.printer.info(f"{elapsed:5.1f} с  {snapshot[0]:<20} {snapshot[1]}")
+                last = snapshot
+            if done(order):
+                return order
+            await asyncio.sleep(self.poll_interval)
+        raise ScenarioError(
+            f"за {timeout:.0f} с не дождались: {what}; сейчас {order.get('status')} "
+            f"({describe_steps(order)})"
+        )
+
+    async def wait_terminal(self, order_id: str, *, timeout: float) -> dict[str, Any]:
+        return await self.wait_for(
+            order_id,
+            lambda order: order["status"] in TERMINAL_STATUSES,
+            timeout=timeout,
+            what="финальный статус заказа",
+        )
+
+    # --- перезапуск ---
+
+    async def restart(self, *services: str) -> None:
+        self.printer.info(f"перезапуск: docker compose restart {' '.join(services)}")
+        await self._restart(services)
+
+    async def wait_api(self, *, timeout: float = 120) -> None:
+        started = time.monotonic()
+        while time.monotonic() - started < timeout:
+            try:
+                response = await self.http.get(f"{self.stack.api_url}/health", timeout=2)
+                if response.status_code == 200:
+                    self.printer.info(
+                        f"API снова отвечает через {time.monotonic() - started:.1f} с"
+                    )
+                    return
+            except httpx.HTTPError:
+                pass
+            await asyncio.sleep(1)
+        raise ScenarioError(f"API не поднялся за {timeout:.0f} с после перезапуска")
+
+
+async def restart_with_compose(services: Sequence[str]) -> None:
+    """`docker compose restart …` из корня проекта (в отдельном потоке)."""
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["docker", "compose", "restart", *services],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+
+    try:
+        result = await asyncio.to_thread(run)
+    except FileNotFoundError as error:
+        raise ScenarioError("docker не найден: сценарий работает на стенде Compose") from error
+    if result.returncode != 0:
+        raise ScenarioError(f"docker compose restart упал: {result.stderr.strip()}")
+
+
+# --------------------------------------------------------------------------- сценарии
+
+
+ScenarioFunc = Callable[[Demo, Report], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class Scenario:
+    slug: str
+    title: str
+    story: str
+    run: ScenarioFunc
+
+
+SCENARIOS: list[Scenario] = []
+
+
+def scenario(slug: str, title: str, story: str) -> Callable[[ScenarioFunc], ScenarioFunc]:
+    """Зарегистрировать сценарий показа."""
+
+    def register(func: ScenarioFunc) -> ScenarioFunc:
+        SCENARIOS.append(Scenario(slug, title, story, func))
+        return func
+
+    return register
+
+
+# --------------------------------------------------------------------------- запуск
+
+
+@dataclass
+class Outcome:
+    scenario: Scenario
+    ok: bool
+    seconds: float
+    reason: str | None = None
+
+
+async def run_scenarios(demo: Demo, scenarios: Sequence[Scenario]) -> list[Outcome]:
+    """Прогнать сценарии по очереди; каждый начинается с чистого стенда."""
+    printer = demo.printer
+    outcomes: list[Outcome] = []
+    try:
+        await demo.check_stack()
+    except ScenarioError as error:
+        printer.line(f"Стенд не готов: {error}")
+        return [Outcome(item, False, 0.0, str(error)) for item in scenarios]
+
+    for number, item in enumerate(scenarios, 1):
+        printer.line()
+        printer.title(f"[{number}/{len(scenarios)}] {item.title}")
+        printer.line(f"  {item.story}")
+        report = Report(printer)
+        started = time.monotonic()
+        try:
+            await demo.reset()
+            await item.run(demo, report)
+        except ScenarioError as error:
+            outcome = Outcome(item, False, time.monotonic() - started, str(error))
+        except httpx.HTTPError as error:
+            reason = f"сеть: {type(error).__name__} {error}"
+            outcome = Outcome(item, False, time.monotonic() - started, reason)
+        else:
+            outcome = Outcome(item, True, time.monotonic() - started)
+        printer.verdict(outcome.ok, outcome.seconds, outcome.reason)
+        outcomes.append(outcome)
+
+    # Не оставляем стенд в режиме сбоя после показа.
+    with contextlib.suppress(ScenarioError, httpx.HTTPError):
+        await demo.reset()
+    return outcomes
+
+
+def print_summary(printer: Printer, outcomes: Sequence[Outcome]) -> None:
+    passed = sum(outcome.ok for outcome in outcomes)
+    total_seconds = sum(outcome.seconds for outcome in outcomes)
+    printer.line()
+    printer.title(f"Итог: {passed} из {len(outcomes)} сценариев прошли за {total_seconds:.0f} с")
+    for outcome in outcomes:
+        mark = "OK  " if outcome.ok else "FAIL"
+        printer.line(f"  {mark} {outcome.scenario.slug:<22} {outcome.scenario.title}")
+
+
+def select(names: Sequence[str]) -> list[Scenario]:
+    """Сценарии по именам (slug); пустой список — все по порядку."""
+    if not names:
+        return list(SCENARIOS)
+    by_slug = {item.slug: item for item in SCENARIOS}
+    unknown = [name for name in names if name not in by_slug]
+    if unknown:
+        raise SystemExit(f"неизвестные сценарии: {', '.join(unknown)}. Есть: {', '.join(by_slug)}")
+    return [by_slug[name] for name in names]
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m scripts.demo",
+        description="Демонстрационные сценарии оркестратора заказа поездки (ORCH-23).",
+    )
+    parser.add_argument("scenarios", nargs="*", help="имена сценариев; без имён — все")
+    parser.add_argument("--list", action="store_true", help="показать сценарии и выйти")
+    parser.add_argument("--api", help="адрес API оркестратора (иначе ORCHESTRATOR_URL)")
+    parser.add_argument("--no-color", action="store_true", help="без цвета в выводе")
+    return parser.parse_args(argv)
+
+
+async def main_async(args: argparse.Namespace) -> int:
+    printer = Printer(color=False if args.no_color else None)
+    if args.list:
+        for item in SCENARIOS:
+            printer.line(f"{item.slug:<22} {item.title}")
+        return 0
+    scenarios = select(args.scenarios)
+    async with httpx.AsyncClient(timeout=15) as client:
+        demo = Demo(Stack.from_env(args.api), client, printer)
+        outcomes = await run_scenarios(demo, scenarios)
+    print_summary(printer, outcomes)
+    return 0 if all(outcome.ok for outcome in outcomes) else 1
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    return asyncio.run(main_async(parse_args(argv)))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
