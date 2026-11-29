@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -62,9 +62,14 @@ class OrderRepository:
         idempotency_key: str,
         request_hash: str,
         payload: dict[str, Any] | None = None,
+        step_payloads: Mapping[str, Mapping[str, Any]] | None = None,
         suppliers: Sequence[str] = SUPPLIERS,
     ) -> tuple[Order, bool]:
         """Создаёт заказ с шагами или возвращает уже созданный.
+
+        `payload` — заказ клиента, `step_payloads` — готовый payload для
+        каждого поставщика (`OrderRequest.supplier_payloads()`); если он задан,
+        шаги создаются сразу со своим payload'ом.
 
         Возвращает пару `(заказ, создан_ли)`. Заказ, его шаги и событие
         `ORDER_CREATED` пишутся в одной транзакции вызывающего. Повторный
@@ -93,11 +98,13 @@ class OrderRepository:
 
         order = await self.session.get_one(Order, order_id)
         # Через связь, а не по order_id: тогда order.steps сразу заполнен.
+        prepared = step_payloads or {}
         order.steps = [
             Step(
                 supplier=supplier,
                 idempotency_key=f"{order_id}_{supplier}",
                 status="PLANNED",
+                payload=dict(prepared.get(supplier, {})),
             )
             for supplier in suppliers
         ]

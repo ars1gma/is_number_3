@@ -9,6 +9,13 @@
 
 from orchestrator.domain.decision import Action, Decision, decide
 from orchestrator.domain.models import InvalidStateError, OrderState, StepState
+from orchestrator.domain.order_request import (
+    HotelRequest,
+    InsuranceRequest,
+    OrderRequest,
+    TransferRequest,
+    Traveler,
+)
 from orchestrator.domain.statuses import (
     TERMINAL_ORDER_STATUSES,
     TERMINAL_STEP_STATUSES,
@@ -34,14 +41,19 @@ __all__ = [
     "TERMINAL_STEP_STATUSES",
     "Action",
     "Decision",
+    "HotelRequest",
+    "InsuranceRequest",
     "InvalidStateError",
     "InvalidTransitionError",
+    "OrderRequest",
     "OrderState",
     "OrderStatus",
     "PendingOperation",
     "StepState",
     "StepStatus",
     "Supplier",
+    "TransferRequest",
+    "Traveler",
     "can_transition_order",
     "can_transition_step",
     "decide",

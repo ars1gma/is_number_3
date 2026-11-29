@@ -17,11 +17,11 @@ from orchestrator.api.idempotency import payload_hash
 from orchestrator.api.schemas import (
     EventListResponse,
     EventResponse,
-    OrderCreateRequest,
     OrderListResponse,
     OrderResponse,
 )
 from orchestrator.database import get_session
+from orchestrator.domain import OrderRequest
 from orchestrator.repositories import EventRepository, IdempotencyKeyReused, OrderRepository
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -38,12 +38,14 @@ IDEMPOTENCY_HEADER = "Idempotency-Key"
 async def create_order(
     request: Request,
     response: Response,
-    body: OrderCreateRequest,
+    body: OrderRequest,
     session: AsyncSession = Depends(get_session),
 ) -> OrderResponse:
     """Принимает заказ и ставит его в очередь на обработку.
 
-    Повторный запрос с тем же ключом и телом возвращает тот же заказ
+    Заказ валидируется целиком (`OrderRequest`): незаполненные поля — `422`
+    сразу, до Saga. Payload раскладывается по поставщикам (§7) и сохраняется в
+    шагах. Повторный запрос с тем же ключом и телом возвращает тот же заказ
     (`Idempotent-Replayed: true`); с тем же ключом и другим телом — `422`.
     """
     idempotency_key = (request.headers.get(IDEMPOTENCY_HEADER) or "").strip()
@@ -54,7 +56,7 @@ async def create_order(
             f"Заголовок {IDEMPOTENCY_HEADER} обязателен",
         )
 
-    payload = body.payload_dict()
+    payload = body.client_payload()
     repository = OrderRepository(session)
     async with session.begin():
         try:
@@ -62,6 +64,7 @@ async def create_order(
                 idempotency_key=idempotency_key,
                 request_hash=payload_hash(payload),
                 payload=payload,
+                step_payloads=body.supplier_payloads(),
             )
         except IdempotencyKeyReused as error:
             raise ApiError(

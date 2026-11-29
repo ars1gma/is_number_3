@@ -1,4 +1,7 @@
-"""Схемы API оркестратора (contracts/api.md).
+"""Схемы ответов API оркестратора (contracts/api.md).
+
+Запрос на создание заказа описан доменной моделью `OrderRequest` — она же
+валидирует поля и раскладывает payload по поставщикам.
 
 Поля в camelCase — так же, как в контракте поставщика и как ждёт мобильное
 приложение. Запросы принимают и snake_case (`populate_by_name`).
@@ -22,20 +25,6 @@ class _CamelModel(BaseModel):
     """Базовая модель: camelCase в JSON, snake_case в Python."""
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-
-
-class OrderCreateRequest(BaseModel):
-    """Тело заказа: свободная форма, содержимое фиксирует контракт API.
-
-    `extra="allow"` — заказ приходит целиком (города, даты, путешественники,
-    параметры отеля), а раскладку по поставщикам делает executor.
-    """
-
-    model_config = ConfigDict(extra="allow")
-
-    def payload_dict(self) -> dict[str, Any]:
-        """Тело заказа как словарь — в этом виде оно хранится в `orders.payload`."""
-        return self.model_dump()
 
 
 class StepResponse(_CamelModel):
@@ -150,7 +139,6 @@ __all__ = [
     "EventListResponse",
     "EventResponse",
     "HealthResponse",
-    "OrderCreateRequest",
     "OrderListResponse",
     "OrderResponse",
     "StepResponse",
