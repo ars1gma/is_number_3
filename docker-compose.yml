@@ -115,7 +115,6 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-orchestrator}
-      # Эталонный имитатор в сети Compose; остальные адреса — свои задачи ORCH-7…10.
       SUPPLIER_AIRLINE_URL: http://airline:8101
       SUPPLIER_HOTEL_URL: http://hotel:8102
       SUPPLIER_TRANSFER_URL: http://transfer:8104
