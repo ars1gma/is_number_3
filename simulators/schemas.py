@@ -31,6 +31,13 @@ class HotelPayload(BaseModel):
         return self
 
 
+class TransferPayload(BaseModel):
+    passenger: PersonName
+    pickup: str = Field(min_length=1)
+    dropoff: str = Field(min_length=1)
+    time: datetime
+
+
 class ReserveRequest(BaseModel):
     idempotencyKey: str = Field(min_length=1)
     orderId: str = Field(min_length=1)

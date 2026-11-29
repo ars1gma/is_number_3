@@ -94,6 +94,16 @@ services:
       # Порт на хосте — из .env (HOTEL_PORT), внутри контейнера всегда 8102.
       - "${HOTEL_PORT:-8102}:8102"
 
+  transfer:
+    <<: *simulator
+    container_name: is-number-3-transfer
+    environment:
+      <<: *simulator-environment
+      SIMULATOR_APP: simulators.transfer:app
+      SIMULATOR_PORT: "8104"
+    ports:
+      - "${TRANSFER_PORT:-8104}:8104"
+
   orchestrator:
     build: .
     container_name: is-number-3-orchestrator
@@ -108,6 +118,7 @@ services:
       # Эталонный имитатор в сети Compose; остальные адреса — свои задачи ORCH-7…10.
       SUPPLIER_AIRLINE_URL: http://airline:8101
       SUPPLIER_HOTEL_URL: http://hotel:8102
+      SUPPLIER_TRANSFER_URL: http://transfer:8104
       SUPPLIER_INSURANCE_URL: http://insurance-simulator:8103
     ports:
       - "${ORCHESTRATOR_PORT:-8000}:8000"
@@ -139,6 +150,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-orchestrator}
       SUPPLIER_AIRLINE_URL: http://airline:8101
       SUPPLIER_HOTEL_URL: http://hotel:8102
+      SUPPLIER_TRANSFER_URL: http://transfer:8104
       SUPPLIER_INSURANCE_URL: http://insurance-simulator:8103
       WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-1000}
       WORKER_BATCH_SIZE: ${WORKER_BATCH_SIZE:-10}
