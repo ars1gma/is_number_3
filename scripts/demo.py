@@ -37,6 +37,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 SUPPLIERS = ("AIRLINE", "HOTEL", "INSURANCE", "TRANSFER")
 TERMINAL_STATUSES = frozenset({"CONFIRMED", "CANCELLED", "MANUAL_INTERVENTION"})
+#: Задержка резервирования в сценарии перезапуска: держит заказ «в работе»,
+#: пока идёт жёсткий перезапуск. Заметно дольше, чем `kill` + `up -d`, поэтому
+#: старый воркер гарантированно не успевает доделать заказ.
+RESERVE_DELAY_MS = 8000
 
 #: Поездка для показа: заказ клиента по схеме contracts/api.md §3.
 ORDER_BODY: dict[str, Any] = {
@@ -232,7 +236,7 @@ class Demo:
         self.stack = stack
         self.http = client
         self.printer = printer
-        self._restart = restart or restart_with_compose
+        self._restart = restart or kill_and_start_with_compose
         self.poll_interval = poll_interval
 
     # --- подготовка ---
@@ -363,7 +367,7 @@ class Demo:
     # --- перезапуск ---
 
     async def restart(self, *services: str) -> None:
-        self.printer.info(f"перезапуск: docker compose restart {' '.join(services)}")
+        self.printer.info(f"сбой и перезапуск: docker compose kill && up -d {' '.join(services)}")
         await self._restart(services)
 
     async def wait_api(self, *, timeout: float = 120) -> None:
@@ -382,12 +386,12 @@ class Demo:
         raise ScenarioError(f"API не поднялся за {timeout:.0f} с после перезапуска")
 
 
-async def restart_with_compose(services: Sequence[str]) -> None:
-    """`docker compose restart …` из корня проекта (в отдельном потоке)."""
+async def compose(*args: str) -> None:
+    """`docker compose <args>` из корня проекта (в отдельном потоке)."""
 
     def run() -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["docker", "compose", "restart", *services],
+            ["docker", "compose", *args],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -399,7 +403,20 @@ async def restart_with_compose(services: Sequence[str]) -> None:
     except FileNotFoundError as error:
         raise ScenarioError("docker не найден: сценарий работает на стенде Compose") from error
     if result.returncode != 0:
-        raise ScenarioError(f"docker compose restart упал: {result.stderr.strip()}")
+        raise ScenarioError(f"docker compose {' '.join(args)} упал: {result.stderr.strip()}")
+
+
+async def kill_and_start_with_compose(services: Sequence[str]) -> None:
+    """Жёсткий перезапуск сервисов: `kill` (SIGKILL), затем `up -d`.
+
+    `docker compose restart` останавливает воркер мягко (SIGTERM и
+    `stop_grace_period`, по умолчанию 10 с): заказ в обработке успевает
+    завершиться в старом процессе, аренда отпускается, и новый воркер его не
+    подхватывает — сценарий «перезапуск» превращается в гонку. Для показа нужен
+    именно сбой процесса, поэтому контейнеры убиваем сигналом и поднимаем заново.
+    """
+    await compose("kill", *services)
+    await compose("up", "-d", *services)
 
 
 # --------------------------------------------------------------------------- сценарии
@@ -553,12 +570,13 @@ async def timeout_after_success(demo: Demo, report: Report) -> None:
 @scenario(
     "restart",
     "Перезапуск оркестратора посреди заказа",
-    "Поставщики отвечают медленно; пока заказ в работе, перезапускаем API и воркер. "
-    "Состояние лежит в PostgreSQL — новый воркер подхватывает заказ и доводит его до конца.",
+    "Поставщики отвечают медленно; пока заказ в работе, процесс оркестратора падает "
+    "(SIGKILL) и поднимается заново. Состояние лежит в PostgreSQL — новый воркер "
+    "подхватывает заказ и доводит его до конца.",
 )
 async def restart(demo: Demo, report: Report) -> None:
     for supplier in SUPPLIERS:
-        await demo.set_behavior(supplier, "reserve", "DELAY", times=1, delay_ms=5000)
+        await demo.set_behavior(supplier, "reserve", "DELAY", times=1, delay_ms=RESERVE_DELAY_MS)
     order = await demo.place_order()
     await demo.wait_for(
         order["id"],
@@ -575,10 +593,15 @@ async def restart(demo: Demo, report: Report) -> None:
     leases = [
         event for event in await demo.events(order["id"]) if event["type"] == "LEASE_ACQUIRED"
     ]
+    workers = [str(event.get("data", {}).get("workerId") or "?") for event in leases]
     report.check(
-        len(leases) >= 2,
-        f"заказ взяли в работу {len(leases)} раза: до и после перезапуска (LEASE_ACQUIRED)",
-        why=f"LEASE_ACQUIRED в журнале {len(leases)} раз — заказ не переходил к новому воркеру",
+        len(leases) >= 2 and len(set(workers)) >= 2,
+        f"заказ взяли в работу {len(leases)} раза, воркеры: {', '.join(workers) or '—'}",
+        why=(
+            f"LEASE_ACQUIRED в журнале {len(leases)} раз (воркеры: {workers or '—'}) — заказ "
+            "не переходил к новому воркеру. Похоже, старый воркер успел завершить заказ до "
+            "перезапуска: увеличьте RESERVE_DELAY_MS или убивайте воркер сразу"
+        ),
     )
     for supplier in SUPPLIERS:
         expect_one_reservation(
