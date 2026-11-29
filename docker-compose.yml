@@ -123,10 +123,10 @@ services:
     container_name: is-number-3-insurance
     environment:
       <<: *simulator-environment
+      SIMULATOR_APP: simulators.insurance.app:app
       SIMULATOR_PORT: "8103"
     ports:
-      - "8103:8103"
-    command: uvicorn simulators.insurance.app:app --host 0.0.0.0 --port 8103
+      - "${INSURANCE_PORT:-8103}:8103"
 volumes:
   postgres-data:
 
