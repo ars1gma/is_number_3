@@ -1,15 +1,19 @@
-from pydantic import BaseModel, Field, model_validator
 from datetime import date
 from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
 
 class Insured(BaseModel):
     firstName: str = Field(..., min_length=1, max_length=100, description="Имя")
     lastName: str = Field(..., min_length=1, max_length=100, description="Фамилия")
 
+
 class InsurancePayload(BaseModel):
     """
     Модель данных для запроса на страхование (вложенная структура).
     """
+
     insured: Insured = Field(..., description="Данные застрахованного")
     plan: Literal["BASIC", "EXTENDED"] = Field(..., description="Тип плана")
     from_: date = Field(..., alias="from", description="Дата начала")

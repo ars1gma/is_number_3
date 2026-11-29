@@ -1,6 +1,8 @@
 import uvicorn
+
 from orchestrator.domain.statuses import Supplier
 from simulators.app import create_app
+
 from .schemas import InsurancePayload
 
 # Создаем приложение с нужным поставщиком и моделью валидации

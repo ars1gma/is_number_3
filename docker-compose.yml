@@ -108,6 +108,7 @@ services:
       # Эталонный имитатор в сети Compose; остальные адреса — свои задачи ORCH-7…10.
       SUPPLIER_AIRLINE_URL: http://airline:8101
       SUPPLIER_HOTEL_URL: http://hotel:8102
+      SUPPLIER_INSURANCE_URL: http://insurance-simulator:8103
     ports:
       - "${ORCHESTRATOR_PORT:-8000}:8000"
     depends_on:
@@ -138,6 +139,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-orchestrator}
       SUPPLIER_AIRLINE_URL: http://airline:8101
       SUPPLIER_HOTEL_URL: http://hotel:8102
+      SUPPLIER_INSURANCE_URL: http://insurance-simulator:8103
       WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-1000}
       WORKER_BATCH_SIZE: ${WORKER_BATCH_SIZE:-10}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
