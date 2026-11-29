@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -97,6 +98,60 @@ async def test_happy_path_confirms_order(session_factory: async_sessionmaker[Asy
     assert events.count("STEP_CONFIRM_STARTED") == 4
     assert events.count("STEP_CONFIRMED") == 4
     assert "ORDER_STATUS_CHANGED" in events
+
+
+async def test_four_reserves_run_in_parallel(session_factory: async_sessionmaker[AsyncSession]):
+    """Все четыре `reserve` идут параллельно, `confirm` — только после барьера (ORCH-14).
+
+    Заглушка каждого поставщика держит `reserve`, пока в вызов не войдут все
+    четыре. При параллельном запуске (`asyncio.gather`) все четыре входят
+    сразу; при последовательном — каждый ждёт впустую и попадает в счётчик
+    `serial_waits`. Параллельно с этим проверяется барьер: `confirm` не
+    начинается, пока у всех четырёх поставщиков нет брони.
+    """
+    simulators = [FakeSimulator(supplier) for supplier in ALL_SUPPLIERS]
+    entered: set[Supplier] = set()
+    all_entered = asyncio.Event()
+    serial_waits = 0
+    confirm_violations: list[Supplier] = []
+
+    for sim in simulators:
+
+        async def probe(key: str, sim: FakeSimulator = sim) -> str:
+            nonlocal serial_waits
+            operation, _ = sim.calls[-1]
+            if operation is OP.RESERVE:
+                entered.add(sim.supplier)
+                if len(entered) == len(ALL_SUPPLIERS):
+                    all_entered.set()
+                try:
+                    await asyncio.wait_for(all_entered.wait(), timeout=0.5)
+                except TimeoutError:  # pragma: no cover - диагностика последовательного запуска
+                    serial_waits += 1
+            elif operation is OP.CONFIRM:
+                # Ключ шага — `{orderId}_{SUPPLIER}`; у каждого поставщика свой.
+                order_id, _ = key.rsplit("_", 1)
+                reserved = {
+                    item.supplier
+                    for item in simulators
+                    if item.states.get(f"{order_id}_{item.supplier.value}")
+                    in (SupplierState.RESERVED, SupplierState.CONFIRMED)
+                }
+                if reserved != set(ALL_SUPPLIERS):
+                    confirm_violations.append(sim.supplier)
+            return "PENDING"
+
+        sim.probe = probe
+
+    order_id = await make_claimed_order(session_factory)
+    saga = build_saga(session_factory, simulators, FakeClock(START))
+
+    result = await saga.run_order(order_id, worker_id=WORKER)
+
+    assert entered == set(ALL_SUPPLIERS)
+    assert serial_waits == 0, "reserve выполнялись последовательно"
+    assert confirm_violations == [], "confirm начался до резерва всех четырёх шагов"
+    assert result.status is OrderStatus.CONFIRMED
 
 
 async def test_rejection_compensates_other_suppliers(
