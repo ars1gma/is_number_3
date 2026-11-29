@@ -5,18 +5,15 @@
 `http://localhost:8000`), адреса имитаторов — `SUPPLIER_*_URL`. Без поднятого
 стека тесты скипаются с понятной причиной.
 
-Маппинг payload заказа клиента в payload поставщиков
-([`contracts/supplier.md`](../contracts/supplier.md) §7) в оркестраторе пока не
-реализован — это отдельная задача. Чтобы проверять сам цикл Saga и работу с
-поставщиками, тесты подставляют payload шагам прямо в PostgreSQL до того, как
-заказ заберёт воркер (так же устроены демо-скрипты
-`tests/executor/demo_hotel_*.py`).
+Заказ отправляется в том виде, в каком его присылает клиент: API сам
+валидирует схему и раскладывает payload по поставщикам
+([`contracts/supplier.md`](../contracts/supplier.md) §7), поэтому тесты не
+вмешиваются в данные — проверяется настоящий путь заказа.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import time
 import uuid
@@ -34,18 +31,15 @@ from tests.contract.conftest import SIMULATORS, Simulator, get_reservations
 
 ORCHESTRATOR_URL = os.getenv("ORCHESTRATOR_URL", "http://localhost:8000")
 
-#: Тело заказа клиента: свободная форма по `contracts/api.md` §3.
+#: Заказ клиента по схеме `contracts/api.md` §3.
 ORDER_BODY: dict[str, Any] = {
     "from": "Казань",
     "to": "Москва",
     "date": "2027-01-15",
-    "travelers": 2,
-    "hotel": {"stars": 4, "nights": 2},
-}
-
-#: payload шага на каждого поставщика (§7) — подставляется в БД перед прогоном.
-STEP_PAYLOADS: dict[str, dict[str, Any]] = {
-    simulator.supplier: simulator.payload for simulator in SIMULATORS
+    "travelers": [{"firstName": "Иван", "lastName": "Иванов"}],
+    "hotel": {"city": "Москва", "checkIn": "2027-01-15", "checkOut": "2027-01-17"},
+    "insurance": {"plan": "BASIC"},
+    "transfer": {"pickup": "Аэропорт Казань", "dropoff": "Отель", "time": "2027-01-15T09:30:00"},
 }
 
 TERMINAL_STATUSES = {"CONFIRMED", "CANCELLED", "MANUAL_INTERVENTION"}
@@ -127,25 +121,6 @@ class OrchestratorDb:
             or 0
         )
 
-    async def set_step_payloads(self, order_id: str) -> None:
-        """Подставляет payload шагам (§7) — обход отсутствующего маппинга в оркестраторе."""
-        async with self._engine.begin() as connection:
-            for supplier, payload in STEP_PAYLOADS.items():
-                await connection.execute(
-                    text(
-                        """
-                        UPDATE public.steps
-                           SET payload = CAST(:payload AS jsonb)
-                         WHERE order_id = CAST(:order_id AS uuid) AND supplier = :supplier
-                        """
-                    ),
-                    {
-                        "order_id": order_id,
-                        "supplier": supplier,
-                        "payload": json.dumps(payload, ensure_ascii=False),
-                    },
-                )
-
     async def simulator_reservations(self, supplier: str) -> list[dict[str, Any]]:
         return await self.fetch(
             """
@@ -222,24 +197,16 @@ async def wait_terminal(
 
 
 async def prepare_order(
-    api: httpx.AsyncClient, db: OrchestratorDb, *, key: str | None = None, attempts: int = 3
+    api: httpx.AsyncClient, db: OrchestratorDb, *, key: str | None = None
 ) -> tuple[dict[str, Any], str]:
-    """Создаёт заказ и подставляет payload шагам, пока воркер его не забрал.
+    """Создаёт заказ через API и возвращает его состояние и `Idempotency-Key`.
 
-    Возвращает состояние заказа и использованный `Idempotency-Key`.
+    `db` оставлен в сигнатуре: сценариям нужен доступ к БД для проверок.
     """
-    for _ in range(attempts):
-        idempotency_key = key or f"it-{uuid.uuid4()}"
-        created = await create_order(api, key=idempotency_key)
-        assert created.status_code == 202, created.text
-        order_id = created.json()["id"]
-        await db.set_step_payloads(order_id)
-        steps = await db.steps(order_id)
-        if await db.lease_owner(order_id) is None and all(
-            step["status"] == "PLANNED" for step in steps
-        ):
-            return created.json(), idempotency_key
-    pytest.fail("воркер забрал заказ раньше, чем тест подставил payload шагов")
+    idempotency_key = key or f"it-{uuid.uuid4()}"
+    created = await create_order(api, key=idempotency_key)
+    assert created.status_code == 202, created.text
+    return created.json(), idempotency_key
 
 
 def print_summary(order: dict[str, Any]) -> None:

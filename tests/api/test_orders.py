@@ -16,7 +16,17 @@ from orchestrator.models.step import Step
 pytestmark = pytest.mark.storage
 
 HEADERS = {"Idempotency-Key": "key-1"}
-BODY = {"from": "Kazan", "to": "Moscow", "travelers": 2}
+BODY = {
+    "from": "Казань",
+    "to": "Москва",
+    "date": "2027-01-15",
+    "travelers": [{"firstName": "Иван", "lastName": "Иванов"}],
+    "hotel": {"city": "Москва", "checkIn": "2027-01-15", "checkOut": "2027-01-17"},
+    "insurance": {"plan": "BASIC"},
+    "transfer": {"pickup": "Аэропорт Казань", "dropoff": "Отель", "time": "2027-01-15T09:30:00"},
+}
+#: Другое (но валидное) тело — для проверки «тот же ключ, другое тело».
+OTHER_BODY = {**BODY, "to": "Сочи"}
 
 
 async def create_order(
@@ -91,7 +101,7 @@ async def test_same_key_with_other_body_is_conflict(
 ):
     await create_order(client, key="key-conflict")
 
-    response = await create_order(client, key="key-conflict", body={"from": "Sochi"})
+    response = await create_order(client, key="key-conflict", body=OTHER_BODY)
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
@@ -100,8 +110,8 @@ async def test_same_key_with_other_body_is_conflict(
 
 async def test_key_order_in_body_does_not_matter(client: httpx.AsyncClient):
     """Тело нормализуется: порядок ключей не делает запрос другим."""
-    first = await create_order(client, key="key-order", body={"a": 1, "b": {"x": 1, "y": 2}})
-    second = await create_order(client, key="key-order", body={"b": {"y": 2, "x": 1}, "a": 1})
+    first = await create_order(client, key="key-order")
+    second = await create_order(client, key="key-order", body=dict(reversed(list(BODY.items()))))
 
     assert second.status_code == 202
     assert second.headers["Idempotent-Replayed"] == "true"
