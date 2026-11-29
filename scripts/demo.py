@@ -550,6 +550,80 @@ async def timeout_after_success(demo: Demo, report: Report) -> None:
     )
 
 
+@scenario(
+    "restart",
+    "Перезапуск оркестратора посреди заказа",
+    "Поставщики отвечают медленно; пока заказ в работе, перезапускаем API и воркер. "
+    "Состояние лежит в PostgreSQL — новый воркер подхватывает заказ и доводит его до конца.",
+)
+async def restart(demo: Demo, report: Report) -> None:
+    for supplier in SUPPLIERS:
+        await demo.set_behavior(supplier, "reserve", "DELAY", times=1, delay_ms=5000)
+    order = await demo.place_order()
+    await demo.wait_for(
+        order["id"],
+        lambda current: "RESERVING" in step_statuses(current).values(),
+        timeout=30,
+        what="воркер начнёт резервирование",
+    )
+    await demo.restart("orchestrator", "worker")
+    await demo.wait_api()
+    demo.printer.info("ждём, пока истечёт аренда старого воркера и заказ возьмёт новый")
+    finished = await demo.wait_terminal(order["id"], timeout=180)
+    expect_order(report, finished, status="CONFIRMED", steps=dict.fromkeys(SUPPLIERS, "CONFIRMED"))
+
+    leases = [
+        event for event in await demo.events(order["id"]) if event["type"] == "LEASE_ACQUIRED"
+    ]
+    report.check(
+        len(leases) >= 2,
+        f"заказ взяли в работу {len(leases)} раза: до и после перезапуска (LEASE_ACQUIRED)",
+        why=f"LEASE_ACQUIRED в журнале {len(leases)} раз — заказ не переходил к новому воркеру",
+    )
+    for supplier in SUPPLIERS:
+        expect_one_reservation(
+            report, supplier, await demo.reservations(supplier), order["id"], status="CONFIRMED"
+        )
+
+
+@scenario(
+    "manual-intervention",
+    "Ошибка компенсации → ручное вмешательство",
+    "Гостиница отказывает, а авиакомпания не даёт отменить бронь (500 на каждую отмену). "
+    "Исчерпав попытки, оркестратор честно помечает заказ MANUAL_INTERVENTION.",
+)
+async def manual_intervention(demo: Demo, report: Report) -> None:
+    await demo.set_behavior("HOTEL", "reserve", "REJECT", times=1)
+    await demo.set_behavior("AIRLINE", "cancel", "ERROR", times=None)
+    order = await demo.place_order()
+    demo.printer.info("отмену авиакомпании повторяют с паузами — это займёт около полуминуты")
+    finished = await demo.wait_terminal(order["id"], timeout=240)
+    expect_order(
+        report,
+        finished,
+        status="MANUAL_INTERVENTION",
+        steps={
+            "AIRLINE": "CANCEL_FAILED",
+            "HOTEL": "REJECTED",
+            "INSURANCE": "CANCELLED",
+            "TRANSFER": "CANCELLED",
+        },
+        failure_reason="HOTEL",
+    )
+    events = await demo.events(order["id"])
+    report.check(
+        any(event["type"] == "STEP_CANCEL_FAILED" for event in events),
+        "в журнале зафиксирован сбой отмены (STEP_CANCEL_FAILED)",
+        why="события STEP_CANCEL_FAILED в журнале нет",
+    )
+    expect_one_reservation(
+        report, "AIRLINE", await demo.reservations("AIRLINE"), order["id"], status="RESERVED"
+    )
+    demo.printer.info(
+        "бронь авиакомпании осталась живой — её отменяет оператор; автоматика заказ не трогает"
+    )
+
+
 # --------------------------------------------------------------------------- запуск
 
 
