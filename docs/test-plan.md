@@ -88,17 +88,35 @@ Job'ы `contract` и `integration` пропускают прогон, пока �
 - Для сценариев со сбоями сначала настраивается состояние (режимы + reset).
 - Тест проверяет факт в БД или у поставщика, а не только код ответа.
 - Прогон зафиксирован в CI (обычный job или job с compose) — см. ORCH-24.
+
 ## Матрица контрактных проверок (ORCH-21)
 
-| Проверка | reserve | confirm | cancel | getStatus | Ожидаемый результат |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| Успешное создание | + | | | | 200 OK, status: RESERVED |
-| Подтверждение | | + | | | 200 OK, status: CONFIRMED |
-| Отмена | | | + | | 200 OK, status: CANCELLED |
-| Получение статуса | | | | + | 200 OK, актуальный статус |
-| Повторный вызов (идемпотентность) | + | | | | 200 OK, тот же reservationId |
-| Тот же ключ, другое тело | + | | | | 422 IDEMPOTENCY_KEY_REUSED |
-| Отмена после отмены | | | + | | 200 OK (идемпотентно) |
-| Режим REJECT | + | | | | 400/422 (отказ) |
-| Режим DELAY | + | | | | 200 OK, но с задержкой |
-| Режим CRASH | + | | | | Соединение обрывается (500/таймаут) |
+Прогон: `pytest -m contract` (нужен поднятый стенд), перезапуски и `CRASH` —
+`pytest -m contract_restart`. Каждая строка проверяется у всех четырёх
+поставщиков, адреса берутся из `SUPPLIER_*_URL`, `payload` — по
+[`contracts/supplier.md`](../contracts/supplier.md) §7.
+
+| Проверка | Пункт контракта | Ожидаемый результат |
+| :--- | :--- | :--- |
+| `GET /health` | §3.5 | `200 {"status": "ok"}` |
+| `reserve` создаёт бронь | §3.1 | `200`, `RESERVED`, непустой `reservationId`; в `simulators.reservations` ровно одна строка |
+| Повторный `reserve` тем же телом | §2.1, правило 1 | `200`, тот же `reservationId`, второй брони нет |
+| Тот же ключ, другое тело | §2.1 | `422 IDEMPOTENCY_KEY_REUSED`, состояние не изменилось |
+| Невалидный `payload` | §7 | `400 INVALID_REQUEST`, бронь не создаётся |
+| `getStatus` | §3.4, правило 3 | `200`, статус и `reservationId` совпадают с БД |
+| `confirm` | §3.2, §5 | `200`, `CONFIRMED` (из `RESERVED`); повтор — снова `CONFIRMED` |
+| `cancel` | §3.3, §5, правило 2 | `200`, `CANCELLED`; повтор идемпотентен |
+| Неизвестный ключ | §5 (`NOT_FOUND`) | `404 NOT_FOUND` на `getStatus` и `confirm` |
+| Отмена до `reserve` | §3.3 | «надгробие» `CANCELLED` с `reservationId: null` |
+| Запоздавший `reserve` после отмены | §5 (`CANCELLED`) | `200 CANCELLED`, бронь не создаётся |
+| Матрица «состояние × операция» | §5 | `CONFIRMED`: `reserve`/`confirm` → `CONFIRMED`, `cancel` → `CANCELLED`; `CANCELLED`: `confirm` → `409`, `reserve`/`cancel` → `CANCELLED`; `REJECTED`: `reserve`/`cancel` → `REJECTED`, `confirm` → `409` |
+| Режим `REJECT` на `reserve` | §8 | `200` + `REJECTED`, `reason: NO_AVAILABILITY`, `reservationId: null`, счётчик `times` расходуется |
+| Режим `REJECT` на `confirm` | §8 | `409 CONFLICT`, бронь переходит в `CANCELLED` |
+| Режим `ERROR` | §8 | `500`, операция не выполнена: брони нет или состояние не изменилось |
+| Режим `DELAY` | §8 | `200`, но ответ приходит не раньше `delayMs` |
+| Режим `DUPLICATE` | §8 | повтор выдаёт новый `reservationId`, основная бронь не меняется, дубль виден в `simulators.duplicate_reservations` |
+| Режим `TIMEOUT_AFTER_SUCCESS` | §8 | операция выполнена (в БД новый статус), ответ приходит позже таймаута оркестратора |
+| Режим `CRASH` | §8 | соединение обрывается, процесс завершается, правило израсходовано, состояние до падения сохранено |
+| Изоляция поставщиков | §2.2 | один ключ у двух поставщиков — две независимые записи; сбой одного не влияет на другого |
+| Прямая сверка с БД | §2.1, правило 3 | `SELECT` из `simulators.reservations`/`behavior` совпадает с ответами API |
+| Перезапуск контейнера | §2.2 | после `docker compose restart <service>` живы брони, «надгробия», правила и `times_left` |
