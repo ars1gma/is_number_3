@@ -208,13 +208,29 @@ jobs:
         if: steps.contract_tests.outputs.present == 'true'
         run: |
           echo "Локально: pytest -m contract"
+          set +e
           pytest -m contract -q
+          status=$?
+          set -e
+          if [ "$status" -eq 5 ]; then
+            echo "Тестов с маркером contract пока нет — шаг пропущен."
+            exit 0
+          fi
+          exit "$status"
 
       - name: "Проверка: pytest -m contract_restart"
         if: steps.contract_tests.outputs.present == 'true'
         run: |
           echo "Локально: docker compose restart airline && pytest -m contract_restart"
+          set +e
           pytest -m contract_restart -q
+          status=$?
+          set -e
+          if [ "$status" -eq 5 ]; then
+            echo "Тестов с маркером contract_restart пока нет — шаг пропущен."
+            exit 0
+          fi
+          exit "$status"
 
       - name: Логи стенда при падении
         if: failure()
@@ -269,13 +285,29 @@ jobs:
         if: steps.integration_tests.outputs.present == 'true'
         run: |
           echo "Локально: pytest -m integration"
+          set +e
           pytest -m integration -q
+          status=$?
+          set -e
+          if [ "$status" -eq 5 ]; then
+            echo "Тестов с маркером integration пока нет — шаг пропущен."
+            exit 0
+          fi
+          exit "$status"
 
       - name: "Проверка: pytest -m e2e_restart"
         if: steps.integration_tests.outputs.present == 'true'
         run: |
           echo "Локально: pytest -m e2e_restart"
+          set +e
           pytest -m e2e_restart -q
+          status=$?
+          set -e
+          if [ "$status" -eq 5 ]; then
+            echo "Тестов с маркером e2e_restart пока нет — шаг пропущен."
+            exit 0
+          fi
+          exit "$status"
 
       - name: Логи стенда при падении
         if: failure()
