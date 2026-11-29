@@ -154,7 +154,15 @@ services:
       start_period: 10s
     networks:
       - backend
-
+  insurance-simulator:
+    <<: *simulator
+    container_name: is-number-3-insurance
+    environment:
+      <<: *simulator-environment
+      SIMULATOR_APP: simulators.insurance.app:app
+      SIMULATOR_PORT: "8103"
+    ports:
+      - "${INSURANCE_PORT:-8103}:8103"
 volumes:
   postgres-data:
 
