@@ -13,15 +13,13 @@ import signal
 
 from orchestrator.config import get_settings
 from orchestrator.database import dispose_engine, get_session_factory
+from orchestrator.logging import configure_logging
 from orchestrator.suppliers import build_supplier_clients
 from orchestrator.worker import RecoveryWorker
 
 
 def _setup_logging() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    configure_logging("orchestrator-worker")
 
 
 def _install_signal_handlers(stop: asyncio.Event) -> None:

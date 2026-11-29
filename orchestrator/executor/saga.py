@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
@@ -32,6 +34,8 @@ from orchestrator.suppliers.factory import build_supplier_clients
 from orchestrator.suppliers.models import SupplierOperation
 
 OP = SupplierOperation
+
+logger = logging.getLogger("orchestrator.executor.saga")
 
 #: Действие decide() → операция контракта поставщика.
 _STEP_ACTIONS = {Action.RESERVE: OP.RESERVE, Action.CONFIRM: OP.CONFIRM, Action.CANCEL: OP.CANCEL}
@@ -125,10 +129,30 @@ class SagaExecutor:
 
             if decision.action is Action.FINISH and decision.order_status is not None:
                 ok = await self._set_order_status(order_id, worker_id, decision.order_status)
+                if ok and state.status is OrderStatus.COMPENSATING:
+                    # Отмена всех шагов закончилась: заказ ушёл в CANCELLED
+                    # или в MANUAL_INTERVENTION (если отменить не удалось).
+                    logger.info(
+                        "compensation finished",
+                        extra={
+                            "order_id": str(order_id),
+                            "worker_id": worker_id,
+                            "result": decision.order_status.value,
+                        },
+                    )
             elif decision.action is Action.START_COMPENSATION:
                 ok = await self._set_order_status(
                     order_id, worker_id, OrderStatus.COMPENSATING, failure_reason=decision.reason
                 )
+                if ok:
+                    logger.warning(
+                        "compensation started",
+                        extra={
+                            "order_id": str(order_id),
+                            "worker_id": worker_id,
+                            "result": decision.reason or "COMPENSATION",
+                        },
+                    )
             elif decision.action is Action.MARK_UNKNOWN:
                 ok = await self._run_local(order_id, decision, views, worker_id, mark_unknown=True)
             elif decision.action is Action.SKIP_PLANNED:
@@ -275,6 +299,15 @@ class SagaExecutor:
 
     async def _write_lease_lost(self, order_id: uuid.UUID, worker_id: str) -> None:
         """Запись не прошла: аренда у другого воркера. Фиксируем это в журнале."""
+        logger.warning(
+            "lease lost",
+            extra={
+                "order_id": str(order_id),
+                "worker_id": worker_id,
+                "operation": "write",
+                "result": "lease_lost",
+            },
+        )
         async with self._session_factory() as session, session.begin():
             await EventRepository(session).log(
                 "LEASE_LOST",
@@ -295,9 +328,21 @@ class SagaExecutor:
 
     async def _renew(self, order_id: uuid.UUID, worker_id: str) -> None:
         """Heartbeat: продлевает аренду, пока идёт обработка (результат не важен)."""
+        started = time.monotonic()
         async with self._session_factory() as session, session.begin():
-            await OrderRepository(session).renew_lease(
+            renewed = await OrderRepository(session).renew_lease(
                 order_id, worker_id=worker_id, lease_seconds=self._lease_seconds
+            )
+        if renewed:
+            logger.info(
+                "lease renewed",
+                extra={
+                    "order_id": str(order_id),
+                    "worker_id": worker_id,
+                    "operation": "renew_lease",
+                    "result": "renewed",
+                    "duration_ms": round((time.monotonic() - started) * 1000),
+                },
             )
 
 

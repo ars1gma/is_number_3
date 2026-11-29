@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -35,6 +37,8 @@ from orchestrator.retry.runner import call_with_retries
 from orchestrator.suppliers.models import CallResult, SupplierOperation
 
 OP = SupplierOperation
+
+logger = logging.getLogger("orchestrator.executor")
 
 
 class LeaseLost(RuntimeError):
@@ -139,13 +143,34 @@ class StepExecutor:
                 next_attempt_at=self._now() + timedelta(seconds=delay),
                 last_error=outcome.error_code,
             )
+            logger.warning(
+                "supplier call retry scheduled",
+                extra={
+                    "order_id": str(order_id),
+                    "step_id": str(step.id),
+                    "supplier": str(step.supplier),
+                    "operation": str(operation),
+                    "result": _outcome_name(outcome),
+                    "attempt": number,
+                    "delay_ms": round(delay * 1000),
+                },
+            )
 
+        started = time.monotonic()
         try:
             result = await call_with_retries(
                 attempt, policy, sleep=self._sleep, rand=self._rand, on_retry=on_retry
             )
         except LeaseLost:
             return False
+        self._log_call(
+            order_id,
+            step,
+            operation,
+            result.outcome,
+            time.monotonic() - started,
+            attempts=result.attempts,
+        )
 
         plan = plan_after_call(operation=operation, result=result.outcome, now=self._now())
         if plan is None:
@@ -169,7 +194,9 @@ class StepExecutor:
         повтора: статус выставит сама повторная операция (`UNKNOWN → RESERVING`
         или `UNKNOWN → CONFIRMING`, как в контракте).
         """
+        started = time.monotonic()
         result = await self._call(step, OP.GET_STATUS, order_id, {})
+        self._log_call(order_id, step, OP.GET_STATUS, result, time.monotonic() - started)
         response = result.response
         if response is None:
             # Ответа нет или он непонятен: остаёмся в UNKNOWN до дедлайна.
@@ -206,7 +233,7 @@ class StepExecutor:
             if step.status is StepStatus.RESERVING
             else PendingOperation.CONFIRM
         )
-        return await self._write(
+        ok = await self._write(
             order_id,
             step.id,
             status=StepStatus.UNKNOWN,
@@ -217,10 +244,24 @@ class StepExecutor:
             pending_operation=pending.value,
             unknown_since=self._now(),
         )
+        if ok:
+            # Исход вызова поставщика неизвестен: заказ начнёт разбираться
+            # через getStatus, а при неудаче — через компенсацию.
+            logger.warning(
+                "step marked unknown",
+                extra={
+                    "order_id": str(order_id),
+                    "step_id": str(step.id),
+                    "supplier": str(step.supplier),
+                    "operation": str(pending.value).lower(),
+                    "result": "unknown",
+                },
+            )
+        return ok
 
     async def skip_planned(self, *, order_id: uuid.UUID, step: StepView, worker_id: str) -> bool:
         """Шаг в `PLANNED` при компенсации: поставщика не вызываем."""
-        return await self._write(
+        ok = await self._write(
             order_id,
             step.id,
             status=StepStatus.CANCELLED,
@@ -229,6 +270,18 @@ class StepExecutor:
             event_type="STEP_CANCELLED",
             event_data={"reason": "PLANNED_WITHOUT_CALL"},
         )
+        if ok:
+            logger.info(
+                "planned step skipped in compensation",
+                extra={
+                    "order_id": str(order_id),
+                    "step_id": str(step.id),
+                    "supplier": str(step.supplier),
+                    "operation": None,
+                    "result": "skipped",
+                },
+            )
+        return ok
 
     # --- внутреннее ---
 
@@ -248,6 +301,34 @@ class StepExecutor:
         if operation is OP.CANCEL:
             return await client.cancel(step.idempotency_key)
         return await client.get_status(step.idempotency_key)
+
+    def _log_call(
+        self,
+        order_id: uuid.UUID,
+        step: StepView,
+        operation: SupplierOperation,
+        result: CallResult,
+        seconds: float,
+        *,
+        attempts: int | None = None,
+    ) -> None:
+        """Итог вызова поставщика: только служебные поля, без payload и PII."""
+        fields: dict[str, Any] = {
+            "order_id": str(order_id),
+            "step_id": str(step.id),
+            "supplier": str(step.supplier),
+            "operation": str(operation),
+            "result": _outcome_name(result),
+            "duration_ms": round(seconds * 1000),
+            "category": str(result.category),
+            "http_status": result.http_status,
+        }
+        if attempts is not None:
+            fields["attempts"] = attempts
+        if result.error_code is None:
+            logger.info("supplier operation finished", extra=fields)
+        else:
+            logger.warning("supplier operation failed", extra=fields)
 
     async def _apply(
         self,
@@ -322,6 +403,11 @@ class StepExecutor:
                 event_data=event_data,
                 **fields,
             )
+
+
+def _outcome_name(result: CallResult) -> str:
+    """Короткий итог вызова для поля ``result``: код ошибки или категория."""
+    return result.error_code or str(result.category)
 
 
 __all__ = ["LeaseLost", "PollOutcome", "StepExecutor"]

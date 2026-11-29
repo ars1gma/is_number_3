@@ -135,16 +135,37 @@ class RecoveryWorker:
                 "count": len(claimed),
             },
         )
+        for order_id in claimed:
+            # Отдельная строка на заказ: по ней аренда видна в его истории.
+            logger.info(
+                "lease acquired",
+                extra={
+                    "service": "worker",
+                    "worker_id": self._worker_id,
+                    "order_id": str(order_id),
+                    "operation": "claim_orders",
+                    "result": "acquired",
+                },
+            )
 
         semaphore = asyncio.Semaphore(self._concurrency)
 
         async def process(order_id: uuid.UUID) -> SagaResult:
             async with semaphore:
                 result = await self._saga.run_order(order_id, worker_id=self._worker_id)
-                if not result.lease_lost:
-                    # Работа по заказу на этом цикле закончена: аренду отпускаем,
-                    # чтобы заказ мог взять другой воркер (или мы в следующем цикле).
-                    await self._release(order_id)
+                # Работа по заказу на этом цикле закончена: аренду отпускаем,
+                # чтобы заказ мог взять другой воркер (или мы в следующем цикле).
+                if not result.lease_lost and await self._release(order_id):
+                    logger.info(
+                        "lease released",
+                        extra={
+                            "service": "worker",
+                            "worker_id": self._worker_id,
+                            "order_id": str(order_id),
+                            "operation": "release_lease",
+                            "result": "released",
+                        },
+                    )
                 self._log_result(result)
                 return result
 
@@ -195,10 +216,20 @@ class RecoveryWorker:
             await asyncio.wait_for(self._stop.wait(), timeout=self._poll_interval)
 
     def _log_result(self, result: SagaResult) -> None:
+        if result.lease_lost:
+            outcome = "lease_lost"
+        elif result.invalid_state:
+            outcome = "invalid_state"
+        elif result.finished and result.status is not None:
+            outcome = result.status.value
+        else:
+            outcome = "in_progress"
         fields = {
             "service": "worker",
             "worker_id": self._worker_id,
             "order_id": str(result.order_id),
+            "operation": "run_order",
+            "result": outcome,
             "status": result.status.value if result.status else None,
             "iterations": result.iterations,
             "finished": result.finished,

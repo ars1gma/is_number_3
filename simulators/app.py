@@ -25,6 +25,8 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orchestrator.config import get_settings
@@ -77,7 +79,32 @@ def create_app(supplier: Supplier, payload_model: type[BaseModel]) -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict[str, str]:
+        """Liveness: процесс жив, база не проверяется."""
         return {"status": "ok"}
+
+    @app.get("/ready", response_model=None)
+    async def ready(
+        session: Annotated[AsyncSession, Depends(get_session)],
+    ) -> dict[str, str] | JSONResponse:
+        """Readiness: база доступна и миграции имитаторов применены."""
+        try:
+            await session.execute(text("SELECT 1"))
+            version = await session.scalar(
+                text("SELECT version_num FROM simulators.alembic_version LIMIT 1")
+            )
+        except SQLAlchemyError as error:
+            return _error_response(
+                503,
+                "DATABASE_UNAVAILABLE",
+                f"База недоступна: {type(error).__name__}",
+            )
+        if not version:
+            return _error_response(
+                503,
+                "MIGRATIONS_NOT_APPLIED",
+                "Миграции имитаторов не применены: в simulators.alembic_version нет записи",
+            )
+        return {"status": "ready", "migration": str(version)}
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request: Request, error: RequestValidationError) -> JSONResponse:
