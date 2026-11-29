@@ -159,12 +159,16 @@ def expect_order(
         why=f"заказ в {order.get('status')}, ожидался {status} ({describe_steps(order)})",
     )
     actual = step_statuses(order)
-    for supplier, expected in steps.items():
-        report.check(
-            actual.get(supplier) == expected,
-            f"{supplier}: {expected}",
-            why=f"шаг {supplier} в {actual.get(supplier)}, ожидался {expected}",
-        )
+    wrong = [
+        f"шаг {supplier} в {actual.get(supplier)}, ожидался {expected}"
+        for supplier, expected in steps.items()
+        if actual.get(supplier) != expected
+    ]
+    report.check(
+        not wrong,
+        "шаги: " + " ".join(f"{supplier}={expected}" for supplier, expected in steps.items()),
+        why="; ".join(wrong),
+    )
     reason = order.get("failureReason")
     if failure_reason is None:
         report.check(reason is None, "причины отмены нет", why=f"failureReason={reason!r}")
@@ -187,23 +191,26 @@ def expect_one_reservation(
 ) -> dict[str, Any]:
     """У поставщика ровно одна бронь по ключу заказа, в ожидаемом статусе."""
     own = records_for(records, order_id, supplier)
-    report.check(
-        len(own) == 1,
-        f"у {supplier} ровно одна бронь по ключу заказа",
-        why=f"у {supplier} {len(own)} броней по ключу заказа — дубль или потеря",
-    )
-    record = own[0]
-    report.check(
-        record.get("status") == status,
-        f"бронь {supplier} у поставщика: {status}",
-        why=f"бронь {supplier} у поставщика в {record.get('status')}, ожидался {status}",
-    )
-    if needs_id:
+    if len(own) != 1:
         report.check(
-            bool(record.get("reservationId")),
-            f"это настоящая бронь {supplier} (reservationId={record.get('reservationId')})",
-            why=f"у брони {supplier} нет reservationId",
+            False,
+            f"у {supplier} ровно одна бронь по ключу заказа",
+            why=f"у {supplier} {len(own)} броней по ключу заказа — дубль или потеря",
         )
+    record = own[0]
+    problems = []
+    if record.get("status") != status:
+        problems.append(
+            f"бронь {supplier} у поставщика в {record.get('status')}, ожидался {status}"
+        )
+    if needs_id and not record.get("reservationId"):
+        problems.append(f"у брони {supplier} нет reservationId — это не настоящая бронь")
+    detail = f" ({record.get('reservationId')})" if record.get("reservationId") else ""
+    report.check(
+        not problems,
+        f"{supplier}: у поставщика одна бронь, {status}{detail}",
+        why="; ".join(problems),
+    )
     return record
 
 
@@ -420,6 +427,127 @@ def scenario(slug: str, title: str, story: str) -> Callable[[ScenarioFunc], Scen
         return func
 
     return register
+
+
+@scenario(
+    "success",
+    "Успешный заказ",
+    "Все четыре поставщика работают нормально → заказ получает единый статус CONFIRMED.",
+)
+async def success(demo: Demo, report: Report) -> None:
+    order = await demo.place_order()
+    finished = await demo.wait_terminal(order["id"], timeout=60)
+    expect_order(report, finished, status="CONFIRMED", steps=dict.fromkeys(SUPPLIERS, "CONFIRMED"))
+    for supplier in SUPPLIERS:
+        expect_one_reservation(
+            report, supplier, await demo.reservations(supplier), order["id"], status="CONFIRMED"
+        )
+
+
+@scenario(
+    "hotel-reject",
+    "Отказ гостиницы → компенсация",
+    "Гостиница отвечает «нет мест». Остальные брони уже сделаны — оркестратор их отменяет.",
+)
+async def hotel_reject(demo: Demo, report: Report) -> None:
+    await demo.set_behavior("HOTEL", "reserve", "REJECT", times=1)
+    order = await demo.place_order()
+    finished = await demo.wait_terminal(order["id"], timeout=90)
+    expect_order(
+        report,
+        finished,
+        status="CANCELLED",
+        steps={
+            "AIRLINE": "CANCELLED",
+            "HOTEL": "REJECTED",
+            "INSURANCE": "CANCELLED",
+            "TRANSFER": "CANCELLED",
+        },
+        failure_reason="HOTEL",
+    )
+    hotel = records_for(await demo.reservations("HOTEL"), order["id"], "HOTEL")
+    report.check(
+        [record.get("status") for record in hotel] == ["REJECTED"],
+        "у гостиницы брони нет: только отказ REJECTED",
+        why=f"у гостиницы записи по ключу: {[record.get('status') for record in hotel]}",
+    )
+    # Отменены настоящие брони (с reservationId), а не «надгробия» — компенсация.
+    for supplier in ("AIRLINE", "INSURANCE", "TRANSFER"):
+        expect_one_reservation(
+            report, supplier, await demo.reservations(supplier), order["id"], status="CANCELLED"
+        )
+
+
+@scenario(
+    "idempotency",
+    "Повторный запрос → один заказ",
+    "Клиент дважды отправляет заказ с одним Idempotency-Key — второго заказа нет.",
+)
+async def idempotency(demo: Demo, report: Report) -> None:
+    key = f"demo-{uuid.uuid4()}"
+    order = await demo.place_order(key=key)
+
+    replay = await demo.create_order(key=key)
+    report.check(
+        replay.status_code == 202, "повтор принят (202)", why=f"повтор → {replay.status_code}"
+    )
+    report.check(
+        replay.json().get("id") == order["id"],
+        "повтор вернул тот же заказ, нового не создано",
+        why=f"повтор вернул другой заказ: {replay.json().get('id')}",
+    )
+    report.check(
+        replay.headers.get("Idempotent-Replayed") == "true",
+        "ответ помечен как повтор (Idempotent-Replayed: true)",
+        why=f"заголовок Idempotent-Replayed={replay.headers.get('Idempotent-Replayed')!r}",
+    )
+
+    conflict = await demo.create_order(key=key, body={**ORDER_BODY, "to": "Сочи"})
+    code = conflict.json().get("error", {}).get("code") if conflict.status_code == 422 else None
+    report.check(
+        conflict.status_code == 422 and code == "IDEMPOTENCY_KEY_REUSED",
+        "тот же ключ с другой поездкой отклонён (422 IDEMPOTENCY_KEY_REUSED)",
+        why=f"другое тело с тем же ключом → {conflict.status_code} {conflict.text}",
+    )
+
+    finished = await demo.wait_terminal(order["id"], timeout=60)
+    expect_order(report, finished, status="CONFIRMED", steps=dict.fromkeys(SUPPLIERS, "CONFIRMED"))
+    for supplier in SUPPLIERS:
+        expect_one_reservation(
+            report, supplier, await demo.reservations(supplier), order["id"], status="CONFIRMED"
+        )
+
+
+@scenario(
+    "timeout-after-success",
+    "Таймаут после успеха → дубля нет",
+    "Авиакомпания создаёт бронь, но ответ теряется. Оркестратор не считает это отказом: "
+    "повторяет запрос с тем же ключом и получает ту же бронь.",
+)
+async def timeout_after_success(demo: Demo, report: Report) -> None:
+    await demo.set_behavior("AIRLINE", "reserve", "TIMEOUT_AFTER_SUCCESS", times=1)
+    order = await demo.place_order()
+    finished = await demo.wait_terminal(order["id"], timeout=120)
+    expect_order(report, finished, status="CONFIRMED", steps=dict.fromkeys(SUPPLIERS, "CONFIRMED"))
+
+    failures = [
+        event for event in await demo.events(order["id"]) if event["type"] == "STEP_CALL_FAILED"
+    ]
+    report.check(
+        any(event.get("data", {}).get("error") == "TIMEOUT" for event in failures),
+        "в журнале есть потерянный ответ: STEP_CALL_FAILED (TIMEOUT)",
+        why="таймаута в журнале нет — сбой не воспроизвёлся",
+    )
+    record = expect_one_reservation(
+        report, "AIRLINE", await demo.reservations("AIRLINE"), order["id"], status="CONFIRMED"
+    )
+    step = next(step for step in finished["steps"] if step["supplier"] == "AIRLINE")
+    report.check(
+        step.get("reservationId") == record.get("reservationId"),
+        "оркестратор знает ту же бронь, что создал поставщик",
+        why=f"reservationId в заказе {step.get('reservationId')} ≠ у поставщика "
+        f"{record.get('reservationId')}",
+    )
 
 
 # --------------------------------------------------------------------------- запуск
