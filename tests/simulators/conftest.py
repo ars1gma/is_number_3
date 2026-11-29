@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 from collections.abc import AsyncIterator
-from pathlib import Path
 
 import httpx
 import pytest
@@ -19,8 +15,7 @@ from orchestrator.database import create_engine, create_session_factory
 from orchestrator.domain.statuses import Supplier
 from simulators.app import create_app
 from simulators.schemas import AirlinePayload
-
-ROOT = Path(__file__).resolve().parents[2]
+from tests.conftest import run_simulator_alembic
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -30,13 +25,7 @@ async def simulator_schema(migrated_database: None, settings: Settings) -> None:
     Зависит от `migrated_database`: та пересоздаёт базу и накатывает миграции
     оркестратора, после чего здесь появляется схема `simulators`.
     """
-    result = subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", "simulators/alembic.ini", "upgrade", "head"],
-        cwd=ROOT,
-        env={**os.environ, "POSTGRES_DB": settings.postgres_db_test},
-        capture_output=True,
-        text=True,
-    )
+    result = run_simulator_alembic("upgrade", "head", database=settings.postgres_db_test)
     assert result.returncode == 0, result.stdout + result.stderr
 
 

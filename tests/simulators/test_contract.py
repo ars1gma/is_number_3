@@ -13,6 +13,8 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from orchestrator.database import create_session_factory
 from orchestrator.domain.statuses import Supplier
@@ -123,6 +125,95 @@ async def test_cancel_before_reserve_creates_tombstone(client: httpx.AsyncClient
     assert late.json()["status"] == "CANCELLED"
     assert late.json()["reservationId"] is None
     assert len((await client.get("/admin/reservations")).json()) == 1
+
+
+async def test_confirmed_state_is_stable(client: httpx.AsyncClient):
+    """§5: в `CONFIRMED` и `reserve`, и `confirm` возвращают `CONFIRMED`."""
+    key = "confirmed_AIRLINE"
+    first = await reserve(client, key)
+    assert (await client.post(f"/v1/reservations/{key}/confirm")).json()["status"] == "CONFIRMED"
+
+    again = await reserve(client, key)
+
+    assert again.status_code == 200
+    assert again.json()["status"] == "CONFIRMED"
+    assert again.json()["reservationId"] == first.json()["reservationId"]
+
+    confirmed = await client.post(f"/v1/reservations/{key}/confirm")
+    assert confirmed.status_code == 200
+    assert confirmed.json()["status"] == "CONFIRMED"
+    assert len((await client.get("/admin/reservations")).json()) == 1
+
+
+async def test_rejected_state_is_stable(client: httpx.AsyncClient):
+    """§5: в `REJECTED` повторный `reserve` возвращает `REJECTED`, `confirm` — `409`."""
+    key = "rejected_AIRLINE"
+    await set_rule(client, operation="reserve", mode="REJECT", times=1)
+    rejected = await reserve(client, key)
+    assert rejected.json()["status"] == "REJECTED"
+
+    assert (await reserve(client, key)).json()["status"] == "REJECTED"
+
+    conflict = await client.post(f"/v1/reservations/{key}/confirm")
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "CONFLICT"
+    # Отмена отказавшую бронь не оживляет.
+    assert (await client.post(f"/v1/reservations/{key}/cancel")).json()["status"] == "REJECTED"
+    assert len((await client.get("/admin/reservations")).json()) == 1
+
+
+async def test_state_is_written_to_postgres(
+    client: httpx.AsyncClient, sim_engine: AsyncEngine
+) -> None:
+    """Состояние операции видно и в API, и прямым `SELECT` (ORCH-6)."""
+    await set_rule(client, operation="reserve", mode="DELAY", delayMs=1, times=2)
+    reserved = await reserve(client, "db_AIRLINE")
+    await client.post("/v1/reservations/db_AIRLINE/confirm")
+
+    async with sim_engine.connect() as connection:
+        row = (
+            (
+                await connection.execute(
+                    text("""
+                        SELECT supplier, status, reservation_id AS "reservationId",
+                               request_hash AS "requestHash", payload ->> 'to' AS "toCity"
+                          FROM simulators.reservations
+                         WHERE supplier = 'AIRLINE' AND idempotency_key = 'db_AIRLINE'
+                    """)
+                )
+            )
+            .mappings()
+            .one()
+        )
+        rules = (
+            (
+                await connection.execute(
+                    text("""
+                        SELECT operation, mode, times_left AS "timesLeft"
+                          FROM simulators.behavior
+                         WHERE supplier = 'AIRLINE'
+                    """)
+                )
+            )
+            .mappings()
+            .all()
+        )
+
+    assert row["supplier"] == "AIRLINE"
+    assert row["status"] == "CONFIRMED"
+    assert row["reservationId"] == reserved.json()["reservationId"]
+    assert len(row["requestHash"]) == 64  # SHA-256 нормализованного тела reserve
+    assert row["toCity"] == PAYLOAD["to"]
+
+    # `DELAY` на reserve потратил одну попытку из двух, но пережил confirm.
+    assert [dict(rule) for rule in rules] == [
+        {"operation": "reserve", "mode": "DELAY", "timesLeft": 1}
+    ]
+    # В API те же данные.
+    [entry] = (await client.get("/admin/reservations")).json()
+    assert entry["idempotencyKey"] == "db_AIRLINE"
+    assert entry["reservationId"] == row["reservationId"]
+    assert entry["status"] == row["status"]
 
 
 # ---------- режимы сбоев ----------

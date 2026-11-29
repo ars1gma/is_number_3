@@ -260,9 +260,32 @@ docker compose down -v     # удалить и данные (том) — нач�
 `/admin/reset`) включён по умолчанию: на нём стоят контрактные тесты, демо и
 экран отладки в приложении; выключается `SIMULATOR_ADMIN_ENABLED=0`.
 
+Эталонный имитатор авиакомпании (`AIRLINE`) поднимается сервисом `airline`
+(порт на хосте — `${AIRLINE_PORT}`, по умолчанию 8101); остальные поставщики
+добавляются задачами ORCH-7…ORCH-10:
+
+```bash
+docker compose up -d --build --wait airline
+curl http://localhost:8101/health
+```
+
+Миграции имитаторов можно накатить и без Compose:
+
 ```bash
 python -m alembic -c simulators/alembic.ini upgrade head   # таблицы имитаторов
 ```
+
+#### Как добавить нового имитатора
+
+1. Схема `payload` из `contracts/supplier.md` §7 — pydantic-модель в `simulators/schemas.py`.
+2. Точка входа — модуль `simulators/<supplier>.py`:
+   `app = create_app(Supplier.<SUPPLIER>, <Supplier>Payload)` (образец — `simulators/airline.py`).
+3. Сервис в `docker-compose.yml` на якоре `x-simulator`: `SIMULATOR_APP`,
+   `SIMULATOR_PORT` (порт из `docs/architecture.md` §4) и проброс порта из `.env`.
+4. Порт в `.env.example` (`<SUPPLIER>_PORT`) и адрес `SUPPLIER_<SUPPLIER>_URL`
+   для сервисов `orchestrator` и `worker`.
+5. Прогон: `docker compose up -d --build --wait` затем `pytest -m contract`
+   и `pytest -m contract_restart` (состояние и `times_left` переживают перезапуск).
 
 ### API оркестратора
 
