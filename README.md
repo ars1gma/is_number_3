@@ -320,6 +320,27 @@ pytest -q                       # тесты хранилища идут на н
 
 После запуска должны быть доступны: API оркестратора и четыре имитатора (адреса и порты добавим сюда).
 
+### Непрерывная интеграция (CI)
+
+Workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) запускается на PR в `main`
+и на push в `main`. Проверки и их локальное воспроизведение:
+
+| Job | Что проверяет | Локально |
+|---|---|---|
+| `lint` | `ruff check`, `ruff format --check` | `ruff check . && ruff format --check .` |
+| `migrations` | миграции на чистой базе | `createdb orchestrator && alembic upgrade head && alembic check` |
+| `tests` | unit- и storage-тесты на PostgreSQL | `pytest -q -m "not contract and not contract_restart and not integration and not e2e_restart"` |
+| `compose-config` | синтаксис `docker-compose.yml` | `docker compose config -q` |
+| `contract` | контрактные тесты имитаторов (ORCH-21) | `docker compose up -d --build --wait && pytest -m contract && pytest -m contract_restart` |
+| `integration` | сквозные сценарии оркестратора (ORCH-22) | `docker compose up -d --build --wait && pytest -m integration && pytest -m e2e_restart` |
+| `mobile` | `flutter analyze`, `flutter test` (ORCH-MOB-01) | `cd client && flutter pub get && flutter analyze && flutter test` |
+
+Job'ы `contract`, `integration` и `mobile` включаются вместе с кодом: пока тестов
+ORCH-21/ORCH-22 или приложения нет, они пропускают прогон и не красят CI. Падение
+любой проверки делает job красным и блокирует merge. Пароль PostgreSQL в CI —
+служебный, база живёт только на раннере; секреты проекта передаются через GitHub
+Secrets.
+
 ## Что реализовано
 
 Отмечаем галочками по мере готовности.
@@ -330,6 +351,7 @@ pytest -q                       # тесты хранилища идут на н
 - [x] PostgreSQL в Docker Compose (том, схемы `public` и `simulators`, `.env`)
 - [ ] Docker Compose поднимает все сервисы — есть PostgreSQL, API и воркер; имитаторы в ORCH-6…ORCH-10
 - [x] CI запускает линтер и тесты
+- [x] CI: миграции, `docker compose config`, job'ы `contract`/`integration`/`mobile` (включаются вместе с кодом)
 
 **Оркестратор**
 - [x] Создание заказа, единый статус
