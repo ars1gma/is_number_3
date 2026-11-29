@@ -132,6 +132,13 @@ services:
     depends_on:
       orchestrator:
         condition: service_healthy
+    healthcheck:
+      # У воркера нет HTTP-порта: проверяем, что процесс запущен.
+      test: ["CMD", "pgrep", "-f", "orchestrator.worker"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - backend
 

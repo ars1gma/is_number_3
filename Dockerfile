@@ -11,6 +11,12 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
+# procps нужен healthcheck'у воркера в docker-compose.yml: он проверяет,
+# что процесс `orchestrator.worker` жив (pgrep).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends procps \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY orchestrator ./orchestrator
 COPY migrations ./migrations
 COPY alembic.ini ./

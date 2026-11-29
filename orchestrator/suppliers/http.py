@@ -116,8 +116,10 @@ class HttpSupplierClient:
         # Безопасное логирование: только служебные поля. Тело запроса
         # (имена пассажиров и т. п.) и тело ответа в лог не пишем.
         fields = {
+            "order_id": _order_id_from_key(idempotency_key),
             "supplier": str(result.supplier),
             "operation": str(result.operation),
+            "result": result.error_code or str(result.category),
             "idempotency_key": idempotency_key,
             "http_status": result.http_status,
             "category": str(result.category),
@@ -132,3 +134,13 @@ class HttpSupplierClient:
             fields,
             extra=fields,
         )
+
+
+def _order_id_from_key(idempotency_key: str) -> str:
+    """Идентификатор заказа из ключа идемпотентности ``{orderId}_{SUPPLIER}``.
+
+    Нужен, чтобы строки логов клиента собирались по ``order_id`` так же, как
+    строки executor'а. Ключ формирует оркестратор, формат проверяет
+    :meth:`HttpSupplierClient._check_key`.
+    """
+    return idempotency_key.rsplit("_", 1)[0]

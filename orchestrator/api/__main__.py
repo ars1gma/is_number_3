@@ -6,21 +6,23 @@
 
 from __future__ import annotations
 
-import logging
-
 import uvicorn
 
 from orchestrator.config import get_settings
+from orchestrator.logging import configure_logging
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    configure_logging("orchestrator-api")
     settings = get_settings()
     uvicorn.run(
         "orchestrator.api.app:app",
         host=settings.api_host,
         port=settings.api_port,
         log_level="info",
+        # uvicorn не настраивает свои логгеры: их записи (в том числе access)
+        # идут через корневой JSON-хендлер.
+        log_config=None,
     )
 
 
