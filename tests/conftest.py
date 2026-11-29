@@ -62,6 +62,18 @@ def run_alembic(*args: str, database: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def run_simulator_alembic(*args: str, database: str) -> subprocess.CompletedProcess[str]:
+    """Запускает Alembic имитаторов (своё окружение `simulators/alembic.ini`)."""
+    env = {**os.environ, "POSTGRES_DB": database}
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "simulators/alembic.ini", *args],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
 @pytest.fixture(scope="session")
 def settings() -> Settings:
     """Настройки подключения из окружения."""

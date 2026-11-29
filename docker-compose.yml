@@ -1,9 +1,10 @@
-# Базовая инфраструктура проекта: один экземпляр PostgreSQL.
+# Стенд проекта: PostgreSQL, эталонный имитатор AIRLINE, API оркестратора и воркер.
 #
-# Пока в Compose есть только база: контейнеры оркестратора и имитаторов появятся
-# отдельными задачами. Подробности — docs/storage.md и README.
+# Остальные три имитатора добавляются такими же сервисами на якоре `x-simulator`
+# (ORCH-7…ORCH-10), чеклист — в README, «Как добавить нового имитатора».
+# Подробности — docs/storage.md и README.
 #
-# Запуск:  docker compose up -d postgres
+# Запуск:  docker compose up -d --build --wait
 # Данные:  том postgres-data (переживает перезапуск; удаляется только `down -v`).
 
 name: is-number-3
@@ -70,6 +71,18 @@ services:
     networks:
       - backend
 
+  # Эталонный имитатор (ORCH-6): каркас `simulators/` + конфигурация AIRLINE.
+  airline:
+    <<: *simulator
+    container_name: is-number-3-airline
+    environment:
+      <<: *simulator-environment
+      SIMULATOR_APP: simulators.airline:app
+      SIMULATOR_PORT: "8101"
+    ports:
+      # Порт на хосте — из .env (AIRLINE_PORT), внутри контейнера всегда 8101.
+      - "${AIRLINE_PORT:-8101}:8101"
+
   orchestrator:
     build: .
     container_name: is-number-3-orchestrator
@@ -81,6 +94,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-orchestrator}
+      # Эталонный имитатор в сети Compose; остальные адреса — свои задачи ORCH-7…10.
+      SUPPLIER_AIRLINE_URL: http://airline:8101
     ports:
       - "${ORCHESTRATOR_PORT:-8000}:8000"
     depends_on:
@@ -109,6 +124,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-orchestrator}
+      SUPPLIER_AIRLINE_URL: http://airline:8101
       WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-1000}
       WORKER_BATCH_SIZE: ${WORKER_BATCH_SIZE:-10}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
