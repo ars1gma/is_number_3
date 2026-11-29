@@ -253,6 +253,17 @@ docker compose down -v     # удалить и данные (том) — нач�
 * таблицы в схемах пока не создаются: их структура и миграции — задачи сервисов
   (`docs/storage.md`, `contracts/data-model.md`).
 
+### Имитаторы поставщиков
+
+Каркас имитаторов живёт в `simulators/`, таблицы — в схеме `simulators`
+(своя история миграций). Админ-API (`/admin/behavior`, `/admin/reservations`,
+`/admin/reset`) включён по умолчанию: на нём стоят контрактные тесты, демо и
+экран отладки в приложении; выключается `SIMULATOR_ADMIN_ENABLED=0`.
+
+```bash
+python -m alembic -c simulators/alembic.ini upgrade head   # таблицы имитаторов
+```
+
 ### API оркестратора
 
 API создаёт заказы и отдаёт их состояние; обработку ведёт фоновый воркер —
