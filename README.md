@@ -262,7 +262,7 @@ docker compose down -v     # удалить и данные (том) — нач�
 
 Эталонный имитатор авиакомпании (`AIRLINE`) поднимается сервисом `airline`
 (порт на хосте — `${AIRLINE_PORT}`, по умолчанию 8101); остальные поставщики
-добавляются задачами ORCH-7…ORCH-10:
+добавляются задачами ORCH-9…ORCH-10:
 
 ```bash
 docker compose up -d --build --wait airline
