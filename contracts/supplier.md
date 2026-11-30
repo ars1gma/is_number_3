@@ -157,12 +157,16 @@ idempotencyKey = {orderId}_{SUPPLIER}
 
 | Поставщик | Поля `payload` |
 |---|---|
-| `AIRLINE` | `passenger { firstName, lastName }`, `from`, `to`, `date` |
+| `AIRLINE` | `passenger { firstName, lastName }`, `from`, `to`, `date`, необязательный `returnDate` — обратный рейс `to` → `from` |
 | `HOTEL` | `guest { firstName, lastName }`, `city`, `checkIn`, `checkOut` |
 | `INSURANCE` | `insured { firstName, lastName }`, `plan` (`BASIC` / `EXTENDED`), `from`, `to` |
-| `TRANSFER` | `passenger { firstName, lastName }`, `pickup`, `dropoff`, `time` |
+| `TRANSFER` | `passenger { firstName, lastName }`, `pickup`, `dropoff`, `time`, необязательный `return { pickup, dropoff, time }` — вторая машина |
 
-Оркестратор формирует `payload` из тела заказа клиента.
+Оркестратор формирует `payload` из тела заказа клиента. Если в заказе есть блок
+`return` ([`api.md`](api.md) §3), авиакомпания получает `returnDate` — одна бронь
+на маршрут туда и обратно, а трансфер — блок `return`. Отель и страховка не
+меняются: проживание и период страховки уже покрывают обратный путь. Без `return`
+payload'ы прежние, заказ остаётся поездкой в одну сторону.
 
 ## 8. Управление сбоями (только имитаторы)
 

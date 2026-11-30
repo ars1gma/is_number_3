@@ -52,6 +52,25 @@ TRANSFER_PAYLOAD: dict[str, Any] = {
     "dropoff": "Аэропорт Казань",
     "time": "2027-01-15T09:30:00",
 }
+#: Те же payload'ы, но с обратным путём (`contracts/supplier.md` §7): одна бронь
+#: на маршрут туда и обратно; отель и страховка обратного пути не требуют.
+AIRLINE_RETURN_PAYLOAD: dict[str, Any] = {
+    **AIRLINE_PAYLOAD,
+    "returnDate": "2027-01-22",
+}
+TRANSFER_RETURN_PAYLOAD: dict[str, Any] = {
+    **TRANSFER_PAYLOAD,
+    "return": {
+        "pickup": "Отель",
+        "dropoff": "Аэропорт Казань",
+        "time": "2027-01-22T18:00:00",
+    },
+}
+#: Поставщики, которых касается обратный путь: авиакомпания и трансфер.
+ROUND_TRIP_PAYLOADS: dict[str, dict[str, Any]] = {
+    "AIRLINE": AIRLINE_RETURN_PAYLOAD,
+    "TRANSFER": TRANSFER_RETURN_PAYLOAD,
+}
 
 
 @dataclass(frozen=True)
@@ -112,6 +131,13 @@ SIMULATORS: list[Simulator] = [
 #: Параметризация: каждый тест гоняется по всем четырём поставщикам.
 SIMULATOR_PARAMS = [
     pytest.param(simulator, id=simulator.supplier.lower()) for simulator in SIMULATORS
+]
+
+#: Параметризация только для поставщиков, которых касается обратный путь.
+ROUND_TRIP_PARAMS = [
+    pytest.param(simulator, id=simulator.supplier.lower())
+    for simulator in SIMULATORS
+    if simulator.supplier in ROUND_TRIP_PAYLOADS
 ]
 
 

@@ -9,6 +9,7 @@ payload — из §7. Без поднятого стенда тесты скип
 from __future__ import annotations
 
 import copy
+import json
 import time
 from typing import Any
 
@@ -16,6 +17,8 @@ import httpx
 import pytest
 
 from .conftest import (
+    ROUND_TRIP_PARAMS,
+    ROUND_TRIP_PAYLOADS,
     SIMULATOR_PARAMS,
     Simulator,
     SimulatorDb,
@@ -236,6 +239,51 @@ async def test_invalid_payload_is_rejected(
     assert response.json()["error"]["code"] == "INVALID_REQUEST"
     assert records_for_key(await get_reservations(client, simulator), key) == []
     assert await db.reservations(simulator.supplier) == []
+
+
+@pytest.mark.parametrize("simulator", ROUND_TRIP_PARAMS)
+async def test_return_trip_payload_is_accepted(
+    client: httpx.AsyncClient, simulator: Simulator, db: SimulatorDb
+) -> None:
+    """Обратный путь (§7) принимается и сохраняется: одна бронь на обе стороны."""
+    payload = ROUND_TRIP_PAYLOADS[simulator.supplier]
+    key = simulator.key()
+
+    created = await reserve(client, simulator, key=key, payload=payload)
+
+    assert created.status_code == 200, created.text
+    assert created.json()["status"] == "RESERVED"
+
+    stored = await db.fetch(
+        """
+        SELECT payload FROM simulators.reservations
+         WHERE supplier = :supplier AND idempotency_key = :key
+        """,
+        supplier=simulator.supplier,
+        key=key,
+    )
+    assert len(stored) == 1, "одна бронь на маршрут туда и обратно"
+    saved = stored[0]["payload"]
+    saved = saved if isinstance(saved, dict) else json.loads(saved)
+    for field, value in payload.items():
+        assert saved[field] == value, field
+
+
+@pytest.mark.parametrize("simulator", ROUND_TRIP_PARAMS)
+async def test_invalid_return_leg_is_rejected(
+    client: httpx.AsyncClient, simulator: Simulator
+) -> None:
+    """Обратный рейс/трансфер раньше прямого — ошибка запроса, а не бронь."""
+    payload = copy.deepcopy(ROUND_TRIP_PAYLOADS[simulator.supplier])
+    if simulator.supplier == "AIRLINE":
+        payload["returnDate"] = payload["date"]
+    else:
+        payload["return"]["time"] = payload["time"]
+
+    response = await reserve(client, simulator, payload=payload)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "INVALID_REQUEST"
 
 
 # --- §8: режимы сбоев ------------------------------------------------------

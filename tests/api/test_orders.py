@@ -27,6 +27,18 @@ BODY = {
 }
 #: Другое (но валидное) тело — для проверки «тот же ключ, другое тело».
 OTHER_BODY = {**BODY, "to": "Сочи"}
+#: Поездка туда-обратно: необязательный блок `return` (contracts/api.md §3).
+RETURN_BODY = {
+    **BODY,
+    "return": {
+        "date": "2027-01-17",
+        "transfer": {
+            "pickup": "Отель",
+            "dropoff": "Аэропорт Казань",
+            "time": "2027-01-17T18:00:00",
+        },
+    },
+}
 
 
 async def create_order(
@@ -74,6 +86,88 @@ async def test_missing_idempotency_key_is_rejected(client: httpx.AsyncClient):
 
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "MISSING_IDEMPOTENCY_KEY"
+
+
+async def test_round_trip_order_keeps_return_in_payload_and_steps(
+    client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+):
+    """Блок `return` сохраняется как есть и уходит авиакомпании и трансферу."""
+    response = await create_order(client, key="key-round", body=RETURN_BODY)
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["payload"] == RETURN_BODY
+
+    async with session_factory() as session:
+        rows = (
+            await session.execute(
+                select(Step.supplier, Step.payload).where(Step.order_id == uuid.UUID(body["id"]))
+            )
+        ).all()
+    payloads = dict(rows)
+    assert payloads["AIRLINE"]["returnDate"] == "2027-01-17"
+    assert payloads["AIRLINE"]["date"] == BODY["date"]
+    assert payloads["TRANSFER"]["return"] == RETURN_BODY["return"]["transfer"]
+    # Отель и страховка обратного пути не требуют: их payload не меняется.
+    assert "returnDate" not in payloads["HOTEL"]
+    assert "return" not in payloads["INSURANCE"]
+
+
+@pytest.mark.parametrize(
+    "return_block",
+    [
+        pytest.param(
+            {
+                "date": "2027-01-15",
+                "transfer": {
+                    "pickup": "Отель",
+                    "dropoff": "Аэропорт Казань",
+                    "time": "2027-01-15T18:00:00",
+                },
+            },
+            id="return-on-outbound-date",
+        ),
+        pytest.param(
+            {
+                "date": "2027-01-18",
+                "transfer": {
+                    "pickup": "Отель",
+                    "dropoff": "Аэропорт Казань",
+                    "time": "2027-01-18T18:00:00",
+                },
+            },
+            id="return-after-checkout",
+        ),
+        pytest.param(
+            {
+                "date": "2027-01-17",
+                "transfer": {
+                    "pickup": "Отель",
+                    "dropoff": "Аэропорт Казань",
+                    "time": "2027-01-15T09:00:00",
+                },
+            },
+            id="return-transfer-before-outbound",
+        ),
+        pytest.param(
+            {
+                "date": "2027-01-17",
+                "transfer": {
+                    "pickup": "Отель",
+                    "dropoff": "Аэропорт Казань",
+                    "time": "2027-01-16T18:00:00",
+                },
+            },
+            id="return-transfer-before-return-date",
+        ),
+    ],
+)
+async def test_invalid_return_block_is_rejected(client: httpx.AsyncClient, return_block: dict):
+    body = {**BODY, "return": return_block}
+    response = await create_order(client, key="key-bad-return", body=body)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
 async def test_blank_idempotency_key_is_rejected(client: httpx.AsyncClient):

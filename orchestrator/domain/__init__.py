@@ -13,6 +13,7 @@ from orchestrator.domain.order_request import (
     HotelRequest,
     InsuranceRequest,
     OrderRequest,
+    ReturnTrip,
     TransferRequest,
     Traveler,
 )
@@ -49,6 +50,7 @@ __all__ = [
     "OrderState",
     "OrderStatus",
     "PendingOperation",
+    "ReturnTrip",
     "StepState",
     "StepStatus",
     "Supplier",

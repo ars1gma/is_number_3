@@ -45,19 +45,29 @@ POST /orders
 Idempotency-Key: 8f14e45f-ea0d-4d1f-9f1a-6a1f2b3c4d5e
 ```
 
-Тело — заказ поездки целиком. Все поля обязательны: незаполненный или
-некорректный блок — `422 VALIDATION_ERROR` сразу, до запуска Saga, а не отказ
+Тело — заказ поездки целиком. Все поля, кроме `return`, обязательны: незаполненный
+или некорректный блок — `422 VALIDATION_ERROR` сразу, до запуска Saga, а не отказ
 поставщика в середине обработки. Лишние поля запрещены (опечатка в имени поля —
 ошибка).
 
 | Поле | Тип | Смысл |
 |---|---|---|
 | `from`, `to` | строка | города поездки (для авиакомпании) |
-| `date` | дата `YYYY-MM-DD` | дата поездки |
+| `date` | дата `YYYY-MM-DD` | дата поездки туда |
 | `travelers` | массив, минимум 1 | `{ "firstName", "lastName" }`; в бронь поставщика идёт первый путешественник |
 | `hotel` | объект | `city`, `checkIn`, `checkOut` (`checkOut` позже `checkIn` и позже `date`) |
 | `insurance` | объект | `plan` (`BASIC`/`EXTENDED`), необязательные `from`/`to` — период страховки; без них берётся `date`…`hotel.checkOut` |
 | `transfer` | объект | `pickup`, `dropoff`, `time` (дата и время подачи) |
+| `return` | объект, необязательно | обратный путь: `date` — дата возврата, `transfer` — вторая машина (`pickup`, `dropoff`, `time`) |
+
+Правила блока `return` (без него заказ остаётся поездкой в одну сторону):
+
+- `return.date` строго позже `date` и не позже `hotel.checkOut` (возврат внутри
+  проживания);
+- `return.transfer.time` позже `transfer.time` и не раньше `return.date`;
+- обратный рейс — это `to` → `from`, города в блоке не дублируются;
+- отель и страховка ничего не меняют: проживание и период `date`…`checkOut`
+  уже покрывают обратный путь.
 
 ```json
 {
@@ -67,7 +77,11 @@ Idempotency-Key: 8f14e45f-ea0d-4d1f-9f1a-6a1f2b3c4d5e
   "travelers": [{ "firstName": "Иван", "lastName": "Иванов" }],
   "hotel": { "city": "Москва", "checkIn": "2026-12-20", "checkOut": "2026-12-23" },
   "insurance": { "plan": "BASIC" },
-  "transfer": { "pickup": "Аэропорт Казань", "dropoff": "Отель", "time": "2026-12-20T09:30:00" }
+  "transfer": { "pickup": "Аэропорт Казань", "dropoff": "Отель", "time": "2026-12-20T09:30:00" },
+  "return": {
+    "date": "2026-12-23",
+    "transfer": { "pickup": "Отель", "dropoff": "Аэропорт Москва", "time": "2026-12-23T18:00:00" }
+  }
 }
 ```
 
@@ -89,7 +103,11 @@ Idempotency-Key: 8f14e45f-ea0d-4d1f-9f1a-6a1f2b3c4d5e
     "travelers": [{ "firstName": "Иван", "lastName": "Иванов" }],
     "hotel": { "city": "Москва", "checkIn": "2026-12-20", "checkOut": "2026-12-23" },
     "insurance": { "plan": "BASIC" },
-    "transfer": { "pickup": "Аэропорт Казань", "dropoff": "Отель", "time": "2026-12-20T09:30:00" }
+    "transfer": { "pickup": "Аэропорт Казань", "dropoff": "Отель", "time": "2026-12-20T09:30:00" },
+    "return": {
+      "date": "2026-12-23",
+      "transfer": { "pickup": "Отель", "dropoff": "Аэропорт Москва", "time": "2026-12-23T18:00:00" }
+    }
   },
   "createdAt": "2026-11-29T12:00:00Z",
   "updatedAt": "2026-11-29T12:00:00Z",

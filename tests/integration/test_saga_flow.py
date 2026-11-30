@@ -71,6 +71,47 @@ async def test_all_four_suppliers_are_confirmed(api: httpx.AsyncClient, db: Orch
         assert records[0]["reservationId"], simulator.supplier
 
 
+async def test_round_trip_order_confirms_both_legs(
+    api: httpx.AsyncClient, db: OrchestratorDb
+) -> None:
+    """Поездка туда-обратно: обратный путь доходит до нужных поставщиков."""
+    body = {
+        **ORDER_BODY,
+        "return": {
+            "date": "2027-01-17",
+            "transfer": {
+                "pickup": "Отель",
+                "dropoff": "Аэропорт Казань",
+                "time": "2027-01-17T18:00:00",
+            },
+        },
+    }
+    created = await create_order(api, body=body)
+    assert created.status_code == 202, created.text
+    order = created.json()
+
+    finished = await wait_terminal(api, order["id"])
+    print_summary(finished)
+
+    assert finished["status"] == "CONFIRMED"
+    # Блок `return` сохранён в заказе как есть.
+    assert finished["payload"]["return"] == body["return"]
+
+    steps = {row["supplier"]: row for row in await db.steps(order["id"])}
+    assert steps["AIRLINE"]["payload"]["returnDate"] == "2027-01-17"
+    assert steps["TRANSFER"]["payload"]["return"] == body["return"]["transfer"]
+    assert steps["HOTEL"]["payload"]["checkOut"] == "2027-01-17"
+    assert "returnDate" not in steps["HOTEL"]["payload"]
+
+    # Дублей нет: у авиакомпании одна бронь на маршрут туда и обратно.
+    for simulator in SIMULATORS:
+        records = await simulator_records(
+            simulator, await get_reservations(api, simulator), order["id"]
+        )
+        assert len(records) == 1, simulator.supplier
+        assert records[0]["status"] == "CONFIRMED", simulator.supplier
+
+
 async def test_refusal_compensates_confirmed_steps(
     api: httpx.AsyncClient, db: OrchestratorDb
 ) -> None:

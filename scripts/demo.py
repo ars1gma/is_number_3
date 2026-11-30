@@ -42,7 +42,7 @@ TERMINAL_STATUSES = frozenset({"CONFIRMED", "CANCELLED", "MANUAL_INTERVENTION"})
 #: старый воркер гарантированно не успевает доделать заказ.
 RESERVE_DELAY_MS = 8000
 
-#: Поездка для показа: заказ клиента по схеме contracts/api.md §3.
+#: Поездка для показа: заказ клиента по схеме contracts/api.md §3 (туда-обратно).
 ORDER_BODY: dict[str, Any] = {
     "from": "Казань",
     "to": "Москва",
@@ -51,6 +51,14 @@ ORDER_BODY: dict[str, Any] = {
     "hotel": {"city": "Москва", "checkIn": "2027-02-10", "checkOut": "2027-02-13"},
     "insurance": {"plan": "BASIC"},
     "transfer": {"pickup": "Аэропорт Внуково", "dropoff": "Отель", "time": "2027-02-10T12:30:00"},
+    "return": {
+        "date": "2027-02-13",
+        "transfer": {
+            "pickup": "Отель",
+            "dropoff": "Аэропорт Внуково",
+            "time": "2027-02-13T18:00:00",
+        },
+    },
 }
 
 

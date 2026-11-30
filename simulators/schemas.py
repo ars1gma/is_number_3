@@ -16,6 +16,15 @@ class AirlinePayload(BaseModel):
     origin: str = Field(alias="from", min_length=1)
     destination: str = Field(alias="to", min_length=1)
     flight_date: date = Field(alias="date")
+    #: Обратный рейс (`to` → `from`); без него билет в одну сторону.
+    return_date: date | None = Field(default=None, alias="returnDate")
+
+    @model_validator(mode="after")
+    def validate_return(self) -> Self:
+        """Обратный рейс, если он есть, должен быть позже прямого."""
+        if self.return_date is not None and self.return_date <= self.flight_date:
+            raise ValueError("returnDate must be after date")
+        return self
 
 
 class HotelPayload(BaseModel):
@@ -31,11 +40,28 @@ class HotelPayload(BaseModel):
         return self
 
 
+class ReturnTransferPayload(BaseModel):
+    """Обратный трансфер: из отеля в аэропорт."""
+
+    pickup: str = Field(min_length=1)
+    dropoff: str = Field(min_length=1)
+    time: datetime
+
+
 class TransferPayload(BaseModel):
     passenger: PersonName
     pickup: str = Field(min_length=1)
     dropoff: str = Field(min_length=1)
     time: datetime
+    #: Вторая машина — на обратном пути; без неё трансфер в одну сторону.
+    return_trip: ReturnTransferPayload | None = Field(default=None, alias="return")
+
+    @model_validator(mode="after")
+    def validate_return(self) -> Self:
+        """Обратный трансфер, если он есть, должен быть позже прямого."""
+        if self.return_trip is not None and self.return_trip.time <= self.time:
+            raise ValueError("return transfer must be after the outbound one")
+        return self
 
 
 class ReserveRequest(BaseModel):

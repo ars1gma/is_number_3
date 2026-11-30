@@ -306,8 +306,14 @@ curl -s -X POST http://localhost:8000/orders \
        "travelers": [{"firstName": "Иван", "lastName": "Иванов"}],
        "hotel": {"city": "Москва", "checkIn": "2026-12-20", "checkOut": "2026-12-23"},
        "insurance": {"plan": "BASIC"},
-       "transfer": {"pickup": "Аэропорт Казань", "dropoff": "Отель", "time": "2026-12-20T09:30:00"}}'
+       "transfer": {"pickup": "Аэропорт Казань", "dropoff": "Отель", "time": "2026-12-20T09:30:00"},
+       "return": {"date": "2026-12-23",
+                  "transfer": {"pickup": "Отель", "dropoff": "Аэропорт Казань", "time": "2026-12-23T18:00:00"}}}'
 ```
+
+Блок `return` необязателен: без него заказ — поездка в одну сторону. Обратный
+рейс — это `to` → `from`, а отель и страховка уже покрывают весь период поездки;
+подробности и правила — [`contracts/api.md`](contracts/api.md) §3.
 
 Локально без Docker: `alembic upgrade head && python -m orchestrator.api`
 (порт — `API_PORT`, по умолчанию 8000), воркер — `python -m orchestrator.worker`.
