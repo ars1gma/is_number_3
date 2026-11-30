@@ -119,6 +119,8 @@ services:
       SUPPLIER_HOTEL_URL: http://hotel:8102
       SUPPLIER_TRANSFER_URL: http://transfer:8104
       SUPPLIER_INSURANCE_URL: http://insurance-simulator:8103
+      # Источники CORS для web-фронтенда (через запятую); пусто — CORS выключен.
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-}
     ports:
       - "${ORCHESTRATOR_PORT:-8000}:8000"
     depends_on:
@@ -139,9 +141,10 @@ services:
     build: .
     container_name: is-number-3-worker
     restart: unless-stopped
-    # Тот же образ, но вместо API — цикл восстановления заказов.
-    entrypoint: ["python", "-m", "orchestrator.worker"]
     environment:
+      # Тот же образ и та же точка входа, но вместо API — цикл восстановления
+      # заказов: команду задаёт переменная (тот же приём нужен на хостинге).
+      ORCHESTRATOR_COMMAND: python -m orchestrator.worker
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       POSTGRES_USER: ${POSTGRES_USER:-postgres}

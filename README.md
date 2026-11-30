@@ -470,7 +470,8 @@ python -m scripts.demo --list     # имена, чтобы запустить с
 - уровни и состав тестов — [`docs/test-plan.md`](docs/test-plan.md);
 - контракт API оркестратора для мобильного приложения — [`contracts/api.md`](contracts/api.md);
 - описание state machine и сценариев компенсации;
-- инструкция по показу и демо-сценарии — [`docs/demo.md`](docs/demo.md).
+- инструкция по показу и демо-сценарии — [`docs/demo.md`](docs/demo.md);
+- хостинг бэкенда и подключение фронтенда — [`docs/deploy-railway.md`](docs/deploy-railway.md).
 
 ## Глоссарий
 

@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8000
 
+    #: Разрешённые источники CORS через запятую (web-фронтенд). Пусто — CORS
+    #: выключен: мобильному приложению он не нужен, а браузер без него не пустит.
+    cors_allow_origins: str = ""
+
     # Фоновый воркер (ORCH-15): как часто искать заказы, сколько брать за раз,
     # сколько заказов вести параллельно и на какой срок брать аренду.
     worker_poll_interval_ms: int = 1000
@@ -74,6 +78,19 @@ class Settings(BaseSettings):
     def worker_name(self) -> str:
         """Имя воркера для аренды: из настроек или hostname-pid."""
         return self.worker_id or f"{socket.gethostname()}-{os.getpid()}"
+
+    def listen_port(self) -> int:
+        """Порт API: `PORT` платформы важнее локального `API_PORT`.
+
+        Railway и подобные хостинги сами назначают порт и ждут, что сервис
+        слушает именно его; локально и в Compose `PORT` не задан.
+        """
+        platform_port = os.getenv("PORT")
+        return int(platform_port) if platform_port else self.api_port
+
+    def cors_origins(self) -> list[str]:
+        """Источники CORS из `CORS_ALLOW_ORIGINS` (список через запятую)."""
+        return [origin.strip() for origin in self.cors_allow_origins.split(",") if origin.strip()]
 
     def sqlalchemy_url(self, database: str) -> str:
         """URL для asyncpg к указанной базе."""

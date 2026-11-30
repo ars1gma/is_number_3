@@ -18,7 +18,7 @@ def main() -> None:
     uvicorn.run(
         "orchestrator.api.app:app",
         host=settings.api_host,
-        port=settings.api_port,
+        port=settings.listen_port(),
         log_level="info",
         # uvicorn не настраивает свои логгеры: их записи (в том числе access)
         # идут через корневой JSON-хендлер.
