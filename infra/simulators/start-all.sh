@@ -19,9 +19,9 @@ trap 'kill 0' TERM INT
 
 python -m alembic -c simulators/alembic.ini upgrade head
 
-python -m uvicorn simulators.airline:app --host 0.0.0.0 --port 8101 --log-level info &
-python -m uvicorn simulators.hotel:app --host 0.0.0.0 --port 8102 --log-level info &
-python -m uvicorn simulators.insurance.app:app --host 0.0.0.0 --port 8103 --log-level info &
-python -m uvicorn simulators.transfer:app --host 0.0.0.0 --port 8104 --log-level info &
+python -m uvicorn simulators.airline:app --host :: --port 8101 --log-level info &
+python -m uvicorn simulators.hotel:app --host :: --port 8102 --log-level info &
+python -m uvicorn simulators.insurance.app:app --host :: --port 8103 --log-level info &
+python -m uvicorn simulators.transfer:app --host :: --port 8104 --log-level info &
 
 wait
