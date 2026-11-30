@@ -317,15 +317,11 @@ curl -s -X POST http://localhost:8000/orders \
 
 ### Мобильное приложение
 
-Мобильное приложение в Docker Compose не входит, оно запускается отдельно:
-
-```bash
-cd client
-flutter pub get
-flutter run
-```
-
-Адрес API задаётся при запуске приложения: `flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000`. Для Android-эмулятора это `http://10.0.2.2:8000`, для iOS-симулятора — `http://localhost:8000`, для реального устройства — IP машины в локальной сети.
+Приложение — отдельный репозиторий
+[Nurgalizzz/frontcase3](https://github.com/Nurgalizzz/frontcase3) (Flutter, Android/iOS);
+в Docker Compose оно не входит и запускается отдельно (`flutter run`). Как поднять его
+против этого бэкенда, как задать адрес сервера и что показывают сценарии 7–8 —
+[`docs/demo.md`](docs/demo.md), раздел «Сценарии 7–8».
 
 ### PostgreSQL, миграции и тесты без Docker
 
@@ -362,7 +358,7 @@ Workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) запускае
 | `compose-config` | синтаксис `docker-compose.yml` | `docker compose config -q` |
 | `contract` | контрактные тесты имитаторов (ORCH-21) | `docker compose up -d --build --wait && pytest -m contract && pytest -m contract_restart` |
 | `integration` | сквозные сценарии оркестратора (ORCH-22) | `docker compose up -d --build --wait && pytest -m integration && pytest -m e2e_restart` |
-| `mobile` | `flutter analyze`, `flutter test` (ORCH-MOB-01) | `cd client && flutter pub get && flutter analyze && flutter test` |
+| `mobile` | `flutter analyze`, `flutter test` — job включается, если в этом репозитории появится `client/`; сейчас приложение в [отдельном репозитории](https://github.com/Nurgalizzz/frontcase3), поэтому job пропускается | — |
 
 Job'ы `contract`, `integration` и `mobile` включаются вместе с кодом: пока тестов
 ORCH-21/ORCH-22 или приложения нет, они пропускают прогон и не красят CI. Падение
