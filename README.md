@@ -191,13 +191,14 @@ stateDiagram-v2
 ├── contracts/        # контракт поставщика, статусы, схемы запросов (единый источник правды)
 ├── orchestrator/     # ядро: state machine, параллельный запуск, компенсации, воркер восстановления
 ├── simulators/       # имитаторы: airline, hotel, insurance, transfer + общий каркас сбоев
-├── client/           # мобильное приложение на Flutter (Android/iOS)
 ├── tests/            # интеграционные и сценарные тесты сбоев
 ├── scripts/          # демо-скрипт показа (python -m scripts.demo)
 ├── docs/             # архитектура, решения, описание реализации
 ├── docker-compose.yml
 └── README.md
 ```
+
+Мобильное приложение (Flutter, Android/iOS) — отдельный репозиторий [Nurgalizzz/frontcase3](https://github.com/Nurgalizzz/frontcase3); запуск против этого бэкенда — [`docs/demo.md`](docs/demo.md), раздел «Сценарии 7–8».
 
 ## Запуск
 
