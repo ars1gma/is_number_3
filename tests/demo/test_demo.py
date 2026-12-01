@@ -127,7 +127,7 @@ def test_tombstone_is_not_a_real_reservation():
 # ---------- выбор сценариев ----------
 
 
-def test_six_scenarios_in_demo_order():
+def test_scenarios_in_demo_order():
     assert [item.slug for item in SCENARIOS] == [
         "success",
         "hotel-reject",
@@ -135,6 +135,7 @@ def test_six_scenarios_in_demo_order():
         "timeout-after-success",
         "restart",
         "manual-intervention",
+        "circuit-breaker",
     ]
 
 

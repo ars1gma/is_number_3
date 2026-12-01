@@ -647,6 +647,93 @@ async def manual_intervention(demo: Demo, report: Report) -> None:
     )
 
 
+@scenario(
+    "circuit-breaker",
+    "Поставщик упал → предохранитель (circuit breaker)",
+    "Авиакомпания полностью не отвечает. Первый заказ честно проходит ретраи и выяснение; "
+    "после этого предохранитель размыкается, и следующий заказ получает отказ за секунды, "
+    "не звоня в авиакомпанию. Когда она поднимается, пробный вызов замыкает предохранитель.",
+)
+async def circuit_breaker(demo: Demo, report: Report) -> None:
+    await demo.set_behavior("AIRLINE", "reserve", "ERROR", times=None)
+    await demo.set_behavior("AIRLINE", "getStatus", "ERROR", times=None)
+
+    demo.printer.info("заказ 1: предохранитель ещё замкнут — ретраи и выяснение")
+    started = time.monotonic()
+    first = await demo.place_order()
+    await demo.wait_for(
+        first["id"],
+        lambda order: step_statuses(order).get("AIRLINE") == "UNKNOWN",
+        timeout=60,
+        what="авиакомпания перестанет отвечать (шаг UNKNOWN)",
+    )
+    demo.printer.info("ещё пара неудачных getStatus — и предохранитель авиакомпании разомкнётся")
+    await asyncio.sleep(10)
+
+    demo.printer.info("заказ 2 оформляем, пока заказ 1 всё ещё выясняет результат")
+    second_started = time.monotonic()
+    second = await demo.place_order()
+    second_done = await demo.wait_terminal(second["id"], timeout=60)
+    second_seconds = time.monotonic() - second_started
+    expect_order(
+        report,
+        second_done,
+        status="CANCELLED",
+        steps={
+            "AIRLINE": "REJECTED",
+            "HOTEL": "CANCELLED",
+            "INSURANCE": "CANCELLED",
+            "TRANSFER": "CANCELLED",
+        },
+        failure_reason="AIRLINE",
+    )
+    airline = next(step for step in second_done["steps"] if step["supplier"] == "AIRLINE")
+    report.check(
+        airline.get("rejectReason") == "SUPPLIER_UNAVAILABLE",
+        "причина: авиакомпания временно недоступна (SUPPLIER_UNAVAILABLE)",
+        why=f"rejectReason авиакомпании {airline.get('rejectReason')!r}",
+    )
+    failures = [e for e in await demo.events(second["id"]) if e["type"] == "STEP_CALL_FAILED"]
+    report.check(
+        bool(failures) and all(e["data"].get("error") == "CIRCUIT_OPEN" for e in failures),
+        "в журнале заказа 2 только CIRCUIT_OPEN: запросы в авиакомпанию не отправлялись",
+        why=f"ошибки вызовов заказа 2: {[e['data'].get('error') for e in failures]}",
+    )
+    report.check(
+        not records_for(await demo.reservations("AIRLINE"), second["id"], "AIRLINE"),
+        "у авиакомпании нет ни одной записи по заказу 2",
+        why="у авиакомпании есть запись по заказу 2 — запрос всё-таки ушёл",
+    )
+
+    first_done = await demo.wait_terminal(first["id"], timeout=180)
+    first_seconds = time.monotonic() - started
+    report.check(
+        first_done["status"] == "CANCELLED",
+        f"заказ 1 отменён за {first_seconds:.0f} с (авиакомпания не ответила вовремя)",
+        why=f"заказ 1 в {first_done['status']} ({describe_steps(first_done)})",
+    )
+    report.check(
+        second_seconds < first_seconds / 3,
+        f"заказ 2 отменён за {second_seconds:.0f} с, заказ 1 — за {first_seconds:.0f} с",
+        why=f"заказ 2 шёл {second_seconds:.0f} с — предохранитель не сработал",
+    )
+
+    cooldown = int(os.getenv("CIRCUIT_RESET_TIMEOUT_MS", "30000")) / 1000 + 3
+    await demo.reset()
+    demo.printer.info(
+        f"авиакомпания снова работает; ждём охлаждения предохранителя {cooldown:.0f} с"
+    )
+    await asyncio.sleep(cooldown)
+
+    third = await demo.place_order()
+    third_done = await demo.wait_terminal(third["id"], timeout=60)
+    report.check(
+        third_done["status"] == "CONFIRMED",
+        "заказ 3 подтверждён: пробный вызов прошёл, предохранитель снова замкнут",
+        why=f"заказ 3 в {third_done['status']} ({describe_steps(third_done)})",
+    )
+
+
 # --------------------------------------------------------------------------- запуск
 
 
