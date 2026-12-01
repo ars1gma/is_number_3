@@ -34,9 +34,13 @@ from orchestrator.repositories import StepRepository
 from orchestrator.repositories.common import is_unset
 from orchestrator.retry.policy import RetrySettings
 from orchestrator.retry.runner import call_with_retries
+from orchestrator.suppliers.http import CIRCUIT_OPEN
 from orchestrator.suppliers.models import CallResult, SupplierOperation
 
 OP = SupplierOperation
+
+#: Причина отказа шага, когда поставщик недоступен по предохранителю.
+SUPPLIER_UNAVAILABLE = "SUPPLIER_UNAVAILABLE"
 
 logger = logging.getLogger("orchestrator.executor")
 
@@ -111,9 +115,11 @@ class StepExecutor:
 
         # Смена операции (RESERVE → CONFIRM → CANCEL) сбрасывает счётчик попыток.
         new_operation = step.status is not IN_FLIGHT[operation]
+        # Ушёл ли к поставщику хоть один запрос этой серии (или все отбил предохранитель).
+        sent_any = False
 
         async def attempt(number: int) -> CallResult:
-            nonlocal expected
+            nonlocal expected, sent_any
             started = await self._write(
                 order_id,
                 step.id,
@@ -129,7 +135,10 @@ class StepExecutor:
             if not started:
                 raise LeaseLost(str(order_id))
             expected = IN_FLIGHT[operation]
-            return await self._call(step, operation, order_id, order_payload)
+            outcome = await self._call(step, operation, order_id, order_payload)
+            if outcome.error_code != CIRCUIT_OPEN:
+                sent_any = True
+            return outcome
 
         async def on_retry(number: int, delay: float, outcome: CallResult) -> None:
             await self._write(
@@ -172,7 +181,19 @@ class StepExecutor:
             attempts=result.attempts,
         )
 
-        plan = plan_after_call(operation=operation, result=result.outcome, now=self._now())
+        if operation is OP.RESERVE and result.exhausted and not sent_any:
+            # Предохранитель поставщика разомкнут, и ни один reserve этой серии не
+            # ушёл: брони у поставщика гарантированно нет (серия reserve начинается
+            # только с PLANNED или после getStatus = NOT_FOUND). Ждать дедлайн
+            # UNKNOWN незачем — это отказ, заказ сразу уходит в компенсацию.
+            plan = StepPlan(
+                StepStatus.REJECTED,
+                "STEP_REJECTED",
+                {"reason": SUPPLIER_UNAVAILABLE},
+                reject_reason=SUPPLIER_UNAVAILABLE,
+            )
+        else:
+            plan = plan_after_call(operation=operation, result=result.outcome, now=self._now())
         if plan is None:
             # Статус не меняем: например, поставщик ещё держит бронь при отмене.
             return True
