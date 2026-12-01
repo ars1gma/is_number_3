@@ -329,7 +329,25 @@ def test_worker_name_falls_back_to_host_and_pid():
     settings = Settings(worker_id="")
 
     assert "-" in settings.worker_name
-    assert settings.worker_name == settings.worker_name
+    assert settings.worker_name == settings.worker_name  # стабильно в пределах процесса
+    assert settings.worker_name == Settings(worker_id="").worker_name
+
+
+def test_worker_name_is_unique_per_process_start():
+    # Перезапуск в том же контейнере даёт тот же hostname и pid 1;
+    # метка запуска отличает новый процесс от старого.
+    import subprocess
+    import sys
+
+    code = "from orchestrator.config import Settings; print(Settings(worker_id='').worker_name)"
+    names = {
+        subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        for _ in range(2)
+    }
+
+    assert len(names) == 2
 
 
 @pytest.mark.parametrize(("field", "value"), [("batch_size", 0), ("concurrency", 0)])

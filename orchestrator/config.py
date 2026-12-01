@@ -6,6 +6,7 @@
 
 import os
 import socket
+import uuid
 from datetime import timedelta
 from functools import lru_cache
 
@@ -13,6 +14,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from orchestrator.domain.statuses import Supplier
 from orchestrator.retry.policy import RetryPolicy, RetrySettings
+
+#: Метка этого запуска процесса. Контейнер после `kill` + `up -d` получает тот же
+#: hostname и тот же pid 1 — без метки новый воркер назывался бы как старый, и
+#: аренда (`WHERE lease_owner = :me`) не отличила бы их друг от друга.
+_PROCESS_TOKEN = uuid.uuid4().hex[:6]
 
 
 class Settings(BaseSettings):
@@ -83,8 +89,12 @@ class Settings(BaseSettings):
 
     @property
     def worker_name(self) -> str:
-        """Имя воркера для аренды: из настроек или hostname-pid."""
-        return self.worker_id or f"{socket.gethostname()}-{os.getpid()}"
+        """Имя воркера для аренды: из настроек или hostname-pid-метка запуска.
+
+        Метка своя у каждого запуска процесса, поэтому перезапущенный воркер —
+        это другой владелец аренды, даже в том же контейнере с тем же pid.
+        """
+        return self.worker_id or f"{socket.gethostname()}-{os.getpid()}-{_PROCESS_TOKEN}"
 
     def listen_port(self) -> int:
         """Порт API: `PORT` платформы важнее локального `API_PORT`.
