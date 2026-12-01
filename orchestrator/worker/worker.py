@@ -115,17 +115,106 @@ class RecoveryWorker:
         return self._lease_seconds
 
     def request_stop(self) -> None:
-        """Просьба остановиться: текущая пачка дорабатывается, новые не берутся."""
+        """Просьба остановиться: начатые заказы дорабатываются, новые не берутся."""
         if self._stop is None:
             self._stop = asyncio.Event()
         self._stop.set()
 
     async def run_once(self) -> WorkerCycle:
-        """Один цикл: захват пачки и обработка. Возвращает итог цикла."""
-        claimed = await self._claim()
+        """Один цикл: захват пачки и обработка до конца. Возвращает итог цикла.
+
+        Удобно для тестов и разовых прогонов. Боевой цикл — `run_forever`: он не
+        ждёт окончания пачки и берёт новые заказы, как только освобождается место.
+        """
+        claimed = await self._claim(self._batch_size)
         if not claimed:
             return WorkerCycle()
+        self._log_claimed(claimed)
 
+        semaphore = asyncio.Semaphore(self._concurrency)
+
+        async def process(order_id: uuid.UUID) -> SagaResult:
+            async with semaphore:
+                return await self._process(order_id)
+
+        results = tuple(await asyncio.gather(*(process(order_id) for order_id in claimed)))
+        return WorkerCycle(
+            claimed=tuple(claimed),
+            finished=sum(1 for result in results if result.finished),
+            lease_lost=sum(1 for result in results if result.lease_lost),
+            results=results,
+        )
+
+    async def run_forever(
+        self,
+        *,
+        stop_event: asyncio.Event | None = None,
+        max_cycles: int | None = None,
+    ) -> None:
+        """Непрерывный цикл до остановки. Остановка — graceful.
+
+        Воркер не ждёт, пока доработает вся пачка: на каждом цикле он берёт
+        столько новых заказов, сколько свободно мест (`concurrency`), и сразу
+        запускает их. Поэтому один долгий заказ (например, ожидание дедлайна
+        UNKNOWN у молчащего поставщика) не задерживает остальные. Заказов
+        сверх свободных мест воркер не захватывает — их может взять другой.
+        Новый цикл начинается через `poll_interval` или как только какой-то
+        заказ завершился. При остановке начатые заказы дорабатываются.
+        """
+        # Уже запрошенная остановка не должна теряться при старте цикла.
+        self._stop = stop_event if stop_event is not None else (self._stop or asyncio.Event())
+        running: set[asyncio.Task[SagaResult]] = set()
+        cycles = 0
+        try:
+            while not self._stop.is_set():
+                free = self._concurrency - len(running)
+                if free > 0:
+                    claimed = await self._claim(min(self._batch_size, free))
+                    if claimed:
+                        self._log_claimed(claimed)
+                        running.update(
+                            asyncio.create_task(self._process(order_id)) for order_id in claimed
+                        )
+                cycles += 1
+                if max_cycles is not None and cycles >= max_cycles:
+                    break
+                await self._wait_for_next_cycle(running)
+        finally:
+            if running:
+                await asyncio.gather(*running, return_exceptions=True)
+                self._reap(running)
+
+    # --- внутреннее ---
+
+    async def _claim(self, limit: int) -> list[uuid.UUID]:
+        """Атомарный захват до `limit` заказов: два воркера не получат один заказ."""
+        async with self._session_factory() as session, session.begin():
+            return await OrderRepository(session).claim_orders(
+                worker_id=self._worker_id,
+                limit=limit,
+                lease_seconds=self._lease_seconds,
+            )
+
+    async def _process(self, order_id: uuid.UUID) -> SagaResult:
+        """Провести один заказ и отпустить аренду."""
+        result = await self._saga.run_order(order_id, worker_id=self._worker_id)
+        # Работа по заказу на этом цикле закончена: аренду отпускаем,
+        # чтобы заказ мог взять другой воркер (или мы в следующем цикле).
+        if not result.lease_lost and await self._release(order_id):
+            logger.info(
+                "lease released",
+                extra={
+                    "service": "worker",
+                    "worker_id": self._worker_id,
+                    "order_id": str(order_id),
+                    "operation": "release_lease",
+                    "result": "released",
+                },
+            )
+        self._log_result(result)
+        return result
+
+    def _log_claimed(self, claimed: list[uuid.UUID]) -> None:
         logger.info(
             "orders claimed",
             extra={
@@ -148,72 +237,43 @@ class RecoveryWorker:
                 },
             )
 
-        semaphore = asyncio.Semaphore(self._concurrency)
+    def _reap(self, running: set[asyncio.Task[SagaResult]]) -> None:
+        """Убрать завершённые задачи; неожиданную ошибку — в лог, цикл продолжается.
 
-        async def process(order_id: uuid.UUID) -> SagaResult:
-            async with semaphore:
-                result = await self._saga.run_order(order_id, worker_id=self._worker_id)
-                # Работа по заказу на этом цикле закончена: аренду отпускаем,
-                # чтобы заказ мог взять другой воркер (или мы в следующем цикле).
-                if not result.lease_lost and await self._release(order_id):
-                    logger.info(
-                        "lease released",
-                        extra={
-                            "service": "worker",
-                            "worker_id": self._worker_id,
-                            "order_id": str(order_id),
-                            "operation": "release_lease",
-                            "result": "released",
-                        },
-                    )
-                self._log_result(result)
-                return result
-
-        results = tuple(await asyncio.gather(*(process(order_id) for order_id in claimed)))
-        return WorkerCycle(
-            claimed=tuple(claimed),
-            finished=sum(1 for result in results if result.finished),
-            lease_lost=sum(1 for result in results if result.lease_lost),
-            results=results,
-        )
-
-    async def run_forever(
-        self,
-        *,
-        stop_event: asyncio.Event | None = None,
-        max_cycles: int | None = None,
-    ) -> None:
-        """Цикл до остановки: пачка → пауза → пачка. Остановка — graceful."""
-        # Уже запрошенная остановка не должна теряться при старте цикла.
-        self._stop = stop_event if stop_event is not None else (self._stop or asyncio.Event())
-        cycles = 0
-        while not self._stop.is_set():
-            await self.run_once()
-            cycles += 1
-            if max_cycles is not None and cycles >= max_cycles:
-                break
-            await self._wait_for_next_cycle()
-
-    # --- внутреннее ---
-
-    async def _claim(self) -> list[uuid.UUID]:
-        """Атомарный захват пачки: два воркера не получат один заказ."""
-        async with self._session_factory() as session, session.begin():
-            return await OrderRepository(session).claim_orders(
-                worker_id=self._worker_id,
-                limit=self._batch_size,
-                lease_seconds=self._lease_seconds,
-            )
+        Заказ с упавшей задачей не теряется: его аренда истечёт, и он снова
+        попадёт в выборку.
+        """
+        for task in [task for task in running if task.done()]:
+            running.discard(task)
+            if task.cancelled():
+                continue
+            error = task.exception()
+            if error is not None:
+                logger.error(
+                    "order processing crashed",
+                    extra={"service": "worker", "worker_id": self._worker_id},
+                    exc_info=error,
+                )
 
     async def _release(self, order_id: uuid.UUID) -> bool:
         async with self._session_factory() as session, session.begin():
             return await OrderRepository(session).release_lease(order_id, worker_id=self._worker_id)
 
-    async def _wait_for_next_cycle(self) -> None:
-        """Ждём интервал опроса или сигнал остановки — что раньше."""
+    async def _wait_for_next_cycle(self, running: set[asyncio.Task[SagaResult]]) -> None:
+        """Ждём интервал опроса, завершение любого заказа или остановку — что раньше."""
         assert self._stop is not None  # задаётся в run_forever
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(self._stop.wait(), timeout=self._poll_interval)
+        stop_waiter = asyncio.create_task(self._stop.wait())
+        try:
+            await asyncio.wait(
+                {stop_waiter, *running},
+                timeout=self._poll_interval,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            stop_waiter.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await stop_waiter
+        self._reap(running)
 
     def _log_result(self, result: SagaResult) -> None:
         if result.lease_lost:
