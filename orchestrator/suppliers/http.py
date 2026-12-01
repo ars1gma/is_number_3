@@ -14,10 +14,15 @@ from urllib.parse import quote
 import httpx
 
 from orchestrator.domain.statuses import Supplier
+from orchestrator.retry.outcome import CallCategory
+from orchestrator.suppliers.breaker import CircuitBreaker
 from orchestrator.suppliers.classify import classify_response, classify_transport_error
 from orchestrator.suppliers.models import CallResult, SupplierOperation
 
 Op = SupplierOperation
+
+#: Код результата, когда предохранитель не пропустил вызов: запрос не отправлялся.
+CIRCUIT_OPEN = "CIRCUIT_OPEN"
 
 logger = logging.getLogger("orchestrator.suppliers")
 
@@ -33,6 +38,7 @@ class HttpSupplierClient:
         connect_timeout: float,
         read_timeout: float,
         transport: httpx.AsyncBaseTransport | None = None,
+        breaker: CircuitBreaker | None = None,
     ) -> None:
         """
         Args:
@@ -41,8 +47,10 @@ class HttpSupplierClient:
             connect_timeout: таймаут установки соединения, секунды.
             read_timeout: таймаут ожидания ответа на одну попытку, секунды.
             transport: подмена транспорта в тестах (httpx.MockTransport).
+            breaker: предохранитель этого поставщика; None — без предохранителя.
         """
         self._supplier = supplier
+        self._breaker = breaker
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             timeout=httpx.Timeout(read_timeout, connect=connect_timeout, pool=connect_timeout),
@@ -94,6 +102,20 @@ class HttpSupplierClient:
         body: dict[str, Any] | None = None,
     ) -> CallResult:
         self._check_key(idempotency_key)
+        # Отмену пропускаем всегда и не учитываем: это последний шанс не оставить
+        # клиенту чужую бронь, а её исход не говорит о том, работает ли бронирование.
+        guarded = self._breaker is not None and operation is not Op.CANCEL
+        if guarded and not self._breaker.allow():
+            result = CallResult(
+                supplier=self._supplier,
+                operation=operation,
+                category=CallCategory.TEMPORARY_ERROR,
+                error_code=CIRCUIT_OPEN,
+                detail="предохранитель разомкнут: запрос не отправлялся",
+            )
+            self._log(result, idempotency_key, 0.0)
+            return result
+
         started = time.monotonic()
         try:
             response = await self._client.request(method, path, json=body)
@@ -103,6 +125,8 @@ class HttpSupplierClient:
             result = classify_response(
                 self._supplier, operation, idempotency_key, response.status_code, response.content
             )
+        if guarded:
+            self._breaker.record(result.category)
         self._log(result, idempotency_key, time.monotonic() - started)
         return result
 

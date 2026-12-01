@@ -51,6 +51,13 @@ class Settings(BaseSettings):
     cancel_backoff_max_ms: int = 10000
     backoff_jitter: float = 0.2
 
+    # Предохранитель (circuit breaker) на каждого поставщика: retry-policy.md §9.
+    circuit_breaker_enabled: bool = True
+    #: Сколько неудач подряд (таймаут, обрыв, 5xx) размыкают предохранитель.
+    circuit_failure_threshold: int = 5
+    #: Охлаждение до пробного вызова, миллисекунды.
+    circuit_reset_timeout_ms: int = 30000
+
     # API оркестратора (ORCH-16).
     api_host: str = "0.0.0.0"
     api_port: int = 8000
