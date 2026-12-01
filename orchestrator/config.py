@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     cancel_backoff_max_ms: int = 10000
     backoff_jitter: float = 0.2
 
-    # Предохранитель (circuit breaker) на каждого поставщика: retry-policy.md §9.
+    # Предохранитель (circuit breaker) на каждого поставщика: retry-policy.md §11.
     circuit_breaker_enabled: bool = True
     #: Сколько неудач подряд (таймаут, обрыв, 5xx) размыкают предохранитель.
     circuit_failure_threshold: int = 5
